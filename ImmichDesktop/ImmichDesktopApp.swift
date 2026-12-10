@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var settingsWindow: NSWindow?
     private var galleryWindow: NSWindow?
     private var importWindow: NSWindow?
+    private var photosMigrationWindow: NSWindow?
     private var bulkImportWindow: NSWindow?
     private let downloadBatch = DownloadBatch()
     private let copyBatch = CopyBatch()
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let uploadBatch = UploadBatch()
     private lazy var watchedFolders = WatchedFolderBackup(uploadBatch: uploadBatch)
     private lazy var deviceImport = DeviceImportModel(uploadBatch: uploadBatch)
+    private lazy var photosMigration = PhotosMigration(uploadBatch: uploadBatch)
     private lazy var bulkImporter = BulkImporter(uploadBatch: uploadBatch)
     private var uploadStatusMenuItem: NSMenuItem?
     private var domainActivationTask: Task<Void, Never>?
@@ -219,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         finder.isEnabled = AppConfig.isConfigured
         menu.addItem(withTitle: "Import from Device…", action: #selector(AppDelegate.openImport), keyEquivalent: "")
             .target = self
+        let migrate = menu.addItem(withTitle: "Move Photos Library…", action: #selector(AppDelegate.openPhotosMigration), keyEquivalent: "")
+        migrate.target = self
+        migrate.isEnabled = AppConfig.isConfigured
         let bulk = menu.addItem(withTitle: "Bulk Import…", action: #selector(openBulkImport), keyEquivalent: "")
         bulk.target = self
         bulk.image = NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Bulk Import")
@@ -288,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func openGallery() { showGallery() }
     @objc private func openImport() { showImport() }
+    @objc private func openPhotosMigration() { showPhotosMigration() }
     @objc private func openBulkImport() { showBulkImport() }
 
     @objc private func openFinder() {
@@ -310,6 +316,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationInProgress else { return .terminateLater }
+        if photosMigration.isBusy {
+            let alert = NSAlert()
+            alert.messageText = "Photos library move in progress"
+            alert.informativeText = "Quitting pauses the move. Items already uploaded stay in Immich, and the move continues where it stopped the next time you open Move Photos Library."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep Moving")
+            alert.addButton(withTitle: "Pause and Quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            photosMigration.pause()
+        }
         if uploadBatch.isRunning {
             let alert = NSAlert()
             alert.messageText = "Uploads in progress"
@@ -355,6 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         watchedFolders.stop()
         deviceImport.prepareForTermination()
         Task { @MainActor in
+            await photosMigration.waitForCompletion()
             await bulkImporter.pauseAndWait()
             await uploadBatch.waitForCompletion()
             await deletionBatch.waitForCompletion()
@@ -450,6 +467,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         galleryWindow?.makeKeyAndOrderFront(nil)
     }
 
+    // MARK: - Photos library migration window (AppKit-hosted SwiftUI)
+
+    @MainActor private func showPhotosMigration() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if photosMigrationWindow == nil {
+            let window = NSWindow(contentViewController:
+                NSHostingController(rootView: PhotosMigrationView(migration: photosMigration)))
+            window.title = "Move Photos Library"
+            window.styleMask = [.titled, .closable, .resizable]
+            window.setContentSize(NSSize(width: 520, height: 480))
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.delegate = self
+            photosMigrationWindow = window
+        }
+        photosMigrationWindow?.makeKeyAndOrderFront(nil)
+    }
+
     // MARK: - Bulk import window (AppKit-hosted SwiftUI)
 
     @MainActor private func showBulkImport() {
@@ -485,13 +521,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.contentViewController = nil
             galleryWindow = nil
         }
+        if window === photosMigrationWindow {
+            // The migration itself is app-owned and keeps running without its window.
+            window.contentViewController = nil
+            photosMigrationWindow = nil
+        }
         if window === bulkImportWindow {
             window.contentViewController = nil
             bulkImportWindow = nil
         }
         // While a window is open the app shows a Dock icon and main menu, so it can
         // be switched to like any other app; with none left it is menu-bar only again.
-        let windowRemains = [settingsWindow, galleryWindow, importWindow, bulkImportWindow].contains { other in
+        let windowRemains = [settingsWindow, galleryWindow, importWindow, photosMigrationWindow, bulkImportWindow].contains { other in
             guard let other, other !== window else { return false }
             return other.isVisible || other.isMiniaturized
         }
@@ -533,6 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         ])
         submenu("File", [
             item("Import from Device…", #selector(AppDelegate.openImport), "i"),
+            item("Move Photos Library…", #selector(AppDelegate.openPhotosMigration)),
             item("Bulk Import…", #selector(AppDelegate.openBulkImport), "i", [.command, .shift]),
             .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),

@@ -353,6 +353,23 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    // MARK: - Asset updates (need the optional `asset.update` key permission)
+
+    func updateAssets(ids: [String], isFavorite: Bool) async throws {
+        try await updateAssets(["ids": ids, "isFavorite": isFavorite])
+    }
+
+    private func updateAssets(_ body: [String: Any]) async throws {
+        var req = request("assets")
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
     // MARK: - Persons
 
     /// GET /api/people — returns only visible, named persons.
