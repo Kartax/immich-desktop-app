@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, explore, albums, favorites, archive, trash
+    case photos, explore, memories, map, albums, favorites, archive, trash
 
     var id: Self { self }
 
@@ -13,6 +13,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .albums: "Albums"
         case .favorites: "Favorites"
         case .archive: "Archive"
+        case .memories: "Memories"
+        case .map: "Map"
         case .trash: "Trash"
         }
     }
@@ -24,6 +26,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .albums: "rectangle.stack"
         case .favorites: "heart"
         case .archive: "archivebox"
+        case .memories: "clock.arrow.circlepath"
+        case .map: "map"
         case .trash: "trash"
         }
     }
@@ -36,7 +40,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash
-        case .explore, .albums: nil
+        case .explore, .albums, .memories, .map: nil
         }
     }
 }
@@ -293,7 +297,7 @@ struct ExploreView: View {
 }
 
 /// Square cover with a title and subtitle below, as on the web's album grid.
-private struct CoverTile: View {
+struct CoverTile: View {
     let loader: ThumbnailLoader
     let assetID: String?
     let title: String
@@ -321,7 +325,7 @@ private struct CoverTile: View {
 }
 
 /// Fills its frame with an image loaded once on appear; a placeholder until then.
-private struct AsyncTileImage: View {
+struct AsyncTileImage: View {
     let load: () async throws -> NSImage
     @State private var image: NSImage?
 

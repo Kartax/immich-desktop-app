@@ -1,5 +1,23 @@
 import Foundation
 
+struct ImmichMapMarker: Codable, Identifiable, Equatable {
+    let id: String
+    let lat: Double
+    let lon: Double
+    var city: String? = nil
+    var country: String? = nil
+}
+
+/// A generated memory such as "On this day", with its Assets.
+struct ImmichMemory: Codable, Identifiable {
+    struct Data: Codable { var year: Int? = nil }
+    let id: String
+    let type: String
+    let memoryAt: String
+    var data: Data? = nil
+    let assets: [ImmichAsset]
+}
+
 struct ImmichAlbum: Codable, Identifiable {
     let id: String
     let albumName: String

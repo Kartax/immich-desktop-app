@@ -440,6 +440,39 @@ struct ImmichClient {
 
     static func normalizedAngle(_ degrees: Int) -> Int { ((degrees % 360) + 360) % 360 }
 
+    /// Every geotagged Asset as a map point (GET /map/markers).
+    func mapMarkers() async throws -> [ImmichMapMarker] {
+        let (data, response) = try await session.data(for: request("map/markers"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichMapMarker].self, from: data)
+    }
+
+    func memories() async throws -> [ImmichMemory] {
+        let (data, response) = try await session.data(for: request("memories"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichMemory].self, from: data)
+    }
+
+    /// The Assets for `ids`, fetched concurrently, in the order given; missing ones are skipped.
+    func assets(ids: [String]) async throws -> [ImmichAsset] {
+        try await withThrowingTaskGroup(of: (Int, ImmichAsset?).self) { group in
+            var results = [ImmichAsset?](repeating: nil, count: ids.count)
+            var next = 0
+            func add() {
+                guard next < ids.count else { return }
+                let (index, id) = (next, ids[next])
+                next += 1
+                group.addTask { (index, try? await self.asset(id: id)) }
+            }
+            for _ in 0..<min(8, ids.count) { add() }
+            while let (index, asset) = try await group.next() {
+                results[index] = asset
+                add()
+            }
+            return results.compactMap { $0 }
+        }
+    }
+
     func archivePage(page: Int, size: Int) async throws -> AssetPage {
         return try await searchPage([
             "withExif": true,
