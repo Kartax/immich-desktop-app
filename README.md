@@ -158,6 +158,24 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+### Reviewing duplicates
+
+**Duplicates** in the gallery sidebar lists the sets Immich's duplicate detection found,
+side by side with resolution, file size and date. Click a copy to keep or discard it,
+then **Keep Checked, Trash Others**, or **Not Duplicates** to keep every copy.
+
+- **Same Shot** sets have every file captured at the same second: copies of one photo,
+  such as a Google Takeout or Photos copy of something already uploaded. Only these can
+  be resolved in bulk with **Keep Best Copy in All…**.
+- **Similar** sets are pictures Immich thinks look alike (bursts, consecutive
+  screenshots). They are often different photos, so they are resolved one at a time.
+
+The checked copy defaults to Immich's suggestion, else the largest file, and a favorite
+is always kept. Immich synchronizes metadata across the set when it resolves it.
+Removing copies needs **Allow deletions** and the key's
+`duplicate.read`, `duplicate.delete` and `asset.delete` permissions; copies go to the
+server's trash, or are deleted if its trash is off.
+
 ## Project layout
 
 | Path | Purpose |

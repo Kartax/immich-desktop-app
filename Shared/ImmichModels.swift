@@ -112,3 +112,11 @@ struct ImmichSearchResponse: Codable {
     }
     let assets: Assets
 }
+
+/// A set of Assets the server's duplicate detection considers the same picture.
+struct ImmichDuplicateGroup: Codable, Identifiable, Equatable {
+    let duplicateId: String
+    let assets: [ImmichAsset]
+    var suggestedKeepAssetIds: [String]? = nil
+    var id: String { duplicateId }
+}

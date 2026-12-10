@@ -494,6 +494,58 @@ struct ImmichClient {
         ], page: page, size: size, path: "search/smart", ordered: false)
     }
 
+    /// Metadata search, or CLIP smart search when `query` is set, with caller-supplied
+    /// filters (personIds, albumIds, city, takenAfter, type, isFavorite, …). Visibility
+    /// defaults to the timeline, as the v3 server would otherwise include hidden Assets.
+    func search(query: String?, filters: [String: Any], page: Int, size: Int) async throws -> AssetPage {
+        var body = filters
+        body["withExif"] = true
+        if body["visibility"] == nil { body["visibility"] = "timeline" }
+        guard let query, !query.isEmpty else {
+            return try await searchPage(body, page: page, size: size)
+        }
+        body["query"] = query
+        return try await searchPage(body, page: page, size: size, path: "search/smart", ordered: false)
+    }
+
+    // MARK: - Duplicates
+
+    /// Every duplicate set the server has found. Not paged by the server.
+    func duplicates() async throws -> [ImmichDuplicateGroup] {
+        let (data, response) = try await session.data(for: request("duplicates"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichDuplicateGroup].self, from: data)
+    }
+
+    struct DuplicateResolution: Equatable {
+        let duplicateID: String
+        let keep: [String]
+        let trash: [String]
+    }
+
+    /// Keeps `keep` and trashes (or, with the server's trash off, deletes) `trash` per set.
+    /// Returns the ids of the sets the server could not resolve.
+    func resolveDuplicates(_ resolutions: [DuplicateResolution]) async throws -> Set<String> {
+        struct Result: Decodable { let id: String; let success: Bool }
+        var req = request("duplicates/resolve")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["groups": resolutions.map {
+            ["duplicateId": $0.duplicateID, "keepAssetIds": $0.keep, "trashAssetIds": $0.trash]
+        }])
+        let (data, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+        let results = (try? JSONDecoder().decode([Result].self, from: data)) ?? []
+        return Set(results.filter { !$0.success }.map(\.id))
+    }
+
+    /// Marks sets as not duplicates; their Assets stay as they are.
+    func dismissDuplicates(ids: [String]) async throws {
+        try await send("duplicates", method: "DELETE", body: ["ids": ids])
+    }
+
     // MARK: - Asset updates (need the optional `asset.update` key permission)
 
     /// Whether the API key grants `permission`; nil when the server cannot say.
