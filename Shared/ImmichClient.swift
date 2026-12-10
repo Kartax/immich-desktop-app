@@ -300,14 +300,17 @@ struct ImmichClient {
     /// in more while scrolling instead of materializing the whole library.
     /// `takenBefore` anchors the timeline at a date (gallery "jump to month") without
     /// loading any intervening pages.
+    /// `withExif` adds the dimensions a justified layout needs, at the cost of a larger response.
     func assetsPage(page: Int, size: Int = 200,
-                    takenBefore: String? = nil) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
+                    takenBefore: String? = nil,
+                    withExif: Bool = false) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
         var body: [String: Any] = [
             // Since v3 the search defaults to any visibility (archived, hidden, …);
             // pin it to keep the timeline showing only timeline-visible assets.
             "visibility": "timeline",
         ]
         if let takenBefore { body["takenBefore"] = takenBefore }
+        if withExif { body["withExif"] = true }
         let result = try await searchPage(body, page: page, size: size)
         return (result.assets, result.nextPage)
     }
@@ -323,6 +326,62 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// One page of favorites, as on the web: archived favorites appear under Archive only.
+    func favoritesPage(page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "isFavorite": true,
+            "withExif": true,
+            "visibility": "timeline",
+        ], page: page, size: size)
+    }
+
+    func archivePage(page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "withExif": true,
+            "visibility": "archive",
+        ], page: page, size: size)
+    }
+
+    /// One page of POST /api/search/smart (CLIP search) results, best match first.
+    func smartSearch(query: String, page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "query": query,
+            "withExif": true,
+            "visibility": "timeline",   // v3 defaults to any visibility; keep archived/hidden out
+        ], page: page, size: size, path: "search/smart", ordered: false)
+    }
+
+    // MARK: - Asset updates (need the optional `asset.update` key permission)
+
+    /// Whether the API key grants `permission`; nil when the server cannot say.
+    func keyHasPermission(_ permission: String) async -> Bool? {
+        struct Key: Decodable { let permissions: [String] }
+        guard let (data, response) = try? await session.data(for: request("api-keys/me")),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let key = try? JSONDecoder().decode(Key.self, from: data) else { return nil }
+        return key.permissions.contains(permission) || key.permissions.contains("all")
+    }
+
+    func updateAssets(ids: [String], isFavorite: Bool) async throws {
+        try await updateAssets(["ids": ids, "isFavorite": isFavorite])
+    }
+
+    /// `visibility` is "timeline" or "archive" (hidden and locked are not offered).
+    func updateAssets(ids: [String], visibility: String) async throws {
+        try await updateAssets(["ids": ids, "visibility": visibility])
+    }
+
+    private func updateAssets(_ body: [String: Any]) async throws {
+        var req = request("assets")
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
     // MARK: - Persons
 
     /// GET /api/people — returns only visible, named persons.
@@ -330,6 +389,15 @@ struct ImmichClient {
         let (data, _) = try await URLSession.shared.data(for: request("people"))
         let resp = try JSONDecoder().decode(ImmichPeopleResponse.self, from: data)
         return resp.people.filter { ($0.isHidden ?? false) == false && !($0.name ?? "").isEmpty }
+    }
+
+    /// The person's face crop (JPEG).
+    func personThumbnail(id: String) async throws -> Data {
+        let (data, response) = try await session.data(for: request("people/\(id)/thumbnail"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
     }
 
     /// One page of assets for a person via metadata search with a personIds filter.
@@ -369,19 +437,32 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// GET /api/search/cities — one recent Asset per city, carrying the city/country
+    /// in its EXIF; the Asset doubles as the city's cover image.
+    func citiesWithCover() async throws -> [ImmichAsset] {
+        let (data, response) = try await session.data(for: request("search/cities"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode([ImmichAsset].self, from: data)
+    }
+
     // MARK: - Private helpers
 
+    /// `ordered: false` for endpoints that rank results themselves (smart search).
     private func searchPage(_ baseBody: [String: Any],
-                            page: Int, size: Int) async throws -> AssetPage {
+                            page: Int, size: Int,
+                            path: String = "search/metadata",
+                            ordered: Bool = true) async throws -> AssetPage {
         guard page >= 1, (1...1000).contains(size) else {
             throw URLError(.badURL)
         }
 
-        var req = request("search/metadata")
+        var req = request(path)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body = baseBody
-        body["order"] = "desc"
+        if ordered { body["order"] = "desc" }
         body["size"] = size
         body["page"] = page
         body["withDeleted"] = false
