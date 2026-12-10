@@ -178,6 +178,8 @@ struct GalleryView: View {
             MemoriesView(loader: loader, onOpen: open)
         case (.map, nil):
             PhotoMapView(loader: loader, onOpen: open)
+        case (.duplicates, nil):
+            DuplicatesView(loader: loader, deletionBatch: deletionBatch)
         default:
             assetBrowser
                 // Fill the pane so the header stays on top while the list loads.
