@@ -370,6 +370,7 @@ struct GalleryView: View {
                     onDownload: { chooseDestinationAndStart(assets: [$0]) },
                     onDelete: { confirmDeletion(assets: [$0]) },
                     onChange: { apply($0, to: [$1]) },
+                    onEdited: { asset in Task { await model.refresh(assetID: asset.id) } },
                     onClose: { selectedIndex = nil }
                 )
             }

@@ -64,6 +64,8 @@ struct ImmichAsset: Codable, Identifiable, Equatable {
     var height: Double? = nil
     /// Only included by GET /assets/{id}.
     var people: [ImmichPerson]? = nil
+    /// The motion part of a Live Photo, itself a hidden video Asset.
+    var livePhotoVideoId: String? = nil
 
     /// Width / height as displayed, or nil when the server did not report a size.
     /// Falls back to EXIF dimensions, which are stored unrotated: EXIF orientations

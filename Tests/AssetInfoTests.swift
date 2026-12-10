@@ -93,3 +93,12 @@ final class AssetChangeTests: XCTestCase {
         XCTAssertFalse(Model.removes(.removeFromAlbum(id: "a"), from: .timeline))
     }
 }
+
+final class AssetEditTests: XCTestCase {
+    func testRotationAnglesWrapIntoOneTurn() {
+        XCTAssertEqual(ImmichClient.normalizedAngle(0 + 270), 270)
+        XCTAssertEqual(ImmichClient.normalizedAngle(270 + 90), 0)
+        XCTAssertEqual(ImmichClient.normalizedAngle(180 + 270), 90)
+        XCTAssertEqual(ImmichClient.normalizedAngle(-90), 270)
+    }
+}
