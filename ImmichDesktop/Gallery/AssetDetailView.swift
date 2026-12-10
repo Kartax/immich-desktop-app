@@ -15,21 +15,52 @@ struct AssetDetailView: View {
     let showDelete: Bool
     let canDelete: Bool
     let deletePermissionMissing: Bool
+    /// Favorite and archive need the key's `asset.update` permission and an idle gallery.
+    let canUpdate: Bool
+    let updatePermissionMissing: Bool
     let onNavigate: (Int) -> Void
     let onCopy: (ImmichAsset) -> Void
     let onDownload: (ImmichAsset) -> Void
     let onDelete: (ImmichAsset) -> Void
+    let onChange: (GalleryViewModel.AssetChange, ImmichAsset) -> Void
     let onClose: () -> Void
 
     @State private var image: NSImage?
     @State private var player: AVPlayer?
     @State private var loadFailed = false
     @FocusState private var focused: Bool
+    @AppStorage("viewerShowsInfo") private var showsInfo = false
 
     private var asset: ImmichAsset { model.assets[index] }
     private var isVideo: Bool { asset.type == "VIDEO" }
+    private var isFavorite: Bool { asset.isFavorite == true }
+    private var isArchived: Bool { asset.visibility == "archive" }
 
     var body: some View {
+        HStack(spacing: 0) {
+            viewer
+            if showsInfo {
+                Divider()
+                AssetInfoPanel(asset: asset, loader: loader)
+            }
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.leftArrow) { navigate(-1); return .handled }
+        .onKeyPress(.rightArrow) { navigate(1); return .handled }
+        .onKeyPress("i") { showsInfo.toggle(); return .handled }
+        .onKeyPress("f") {
+            if canUpdate { onChange(.favorite(!isFavorite), asset) }
+            return .handled
+        }
+        .onExitCommand { onClose() }
+        .onAppear { focused = true }
+        .task(id: asset.id) { await load() }
+        .onDisappear { stopPlayback() }
+    }
+
+    private var viewer: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
             content
@@ -70,16 +101,6 @@ struct AssetDetailView: View {
                 .background(.black.opacity(0.55), in: Capsule())
                 .padding(10)
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onKeyPress(.leftArrow) { navigate(-1); return .handled }
-        .onKeyPress(.rightArrow) { navigate(1); return .handled }
-        .onExitCommand { onClose() }
-        .onAppear { focused = true }
-
-        .task(id: asset.id) { await load() }
-        .onDisappear { stopPlayback() }
     }
 
     @ViewBuilder private var content: some View {
@@ -96,8 +117,32 @@ struct AssetDetailView: View {
             ProgressView()
         }
     }
+    private var updateHelpSuffix: String {
+        updatePermissionMissing ? " (needs the API key's asset.update permission)" : ""
+    }
+
     private var detailActions: some View {
         HStack(spacing: 8) {
+            Button {
+                onChange(.favorite(!isFavorite), asset)
+            } label: {
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdate)
+            .accessibilityLabel(isFavorite ? "Unfavorite" : "Favorite")
+            .help((isFavorite ? "Remove from Favorites (F)" : "Add to Favorites (F)") + updateHelpSuffix)
+
+            Button {
+                onChange(.archive(!isArchived), asset)
+            } label: {
+                Image(systemName: isArchived ? "archivebox.fill" : "archivebox")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdate)
+            .accessibilityLabel(isArchived ? "Unarchive" : "Archive")
+            .help((isArchived ? "Unarchive" : "Archive") + updateHelpSuffix)
+
             Button {
                 onCopy(asset)
             } label: {
@@ -131,6 +176,15 @@ struct AssetDetailView: View {
                       ? "Delete is disabled: this API key needs asset.delete permission. See Settings."
                       : "Delete this Asset from the Immich library")
             }
+
+            Button {
+                showsInfo.toggle()
+            } label: {
+                Image(systemName: showsInfo ? "info.circle.fill" : "info.circle")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showsInfo ? "Hide Info" : "Show Info")
+            .help(showsInfo ? "Hide info (I)" : "Show info (I)")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10)

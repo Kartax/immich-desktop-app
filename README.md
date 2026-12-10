@@ -180,8 +180,9 @@ which is unreliable for App Groups on macOS.
    permissions: `album.read`, `asset.read`, `asset.download`, `asset.view` — all four
    (`asset.view` gates the thumbnail endpoint, so grid previews need it) — plus
    `person.read` for the Persons view.
-   Optionally grant **`asset.upload`** for uploads and **`asset.delete`** for gallery
-   deletion; existing read-only keys remain valid for browsing and downloading.
+   Optionally grant **`asset.upload`** for uploads, **`asset.delete`** for gallery
+   deletion and **`asset.update`** for favoriting and archiving in the gallery;
+   existing read-only keys remain valid for browsing and downloading.
    No additional key-management permission is required. Upload requests adapt the
    required multipart fields to pre-v3 and v3 servers; checksum checks use `asset.upload`.
 
