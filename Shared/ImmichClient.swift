@@ -84,6 +84,13 @@ struct ImmichClient {
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
+    /// The albums that contain `assetID`.
+    func albums(containing assetID: String) async throws -> [ImmichAlbum] {
+        let (data, response) = try await session.data(for: request("albums?assetId=\(assetID)"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichAlbum].self, from: data)
+    }
+
     func createAlbum(name: String, assetIDs: [String] = []) async throws -> ImmichAlbum {
         var req = request("albums")
         req.httpMethod = "POST"
@@ -411,8 +418,10 @@ struct ImmichClient {
     /// Sets the capture date and/or location. `dateTimeOriginal` is ISO 8601 with
     /// the UTC offset the photo was taken in, which Immich keeps as its time zone.
     func updateAsset(id: String, dateTimeOriginal: String? = nil,
-                     latitude: Double? = nil, longitude: Double? = nil) async throws {
+                     latitude: Double? = nil, longitude: Double? = nil,
+                     description: String? = nil) async throws {
         var body: [String: Any] = [:]
+        if let description { body["description"] = description }
         if let dateTimeOriginal { body["dateTimeOriginal"] = dateTimeOriginal }
         if let latitude, let longitude {
             body["latitude"] = latitude
@@ -492,6 +501,20 @@ struct ImmichClient {
             "withExif": true,
             "visibility": "timeline",   // v3 defaults to any visibility; keep archived/hidden out
         ], page: page, size: size, path: "search/smart", ordered: false)
+    }
+
+    /// Metadata search, or CLIP smart search when `query` is set, with caller-supplied
+    /// filters (personIds, albumIds, city, takenAfter, type, isFavorite, …). Visibility
+    /// defaults to the timeline, as the v3 server would otherwise include hidden Assets.
+    func search(query: String?, filters: [String: Any], page: Int, size: Int) async throws -> AssetPage {
+        var body = filters
+        body["withExif"] = true
+        if body["visibility"] == nil { body["visibility"] = "timeline" }
+        guard let query, !query.isEmpty else {
+            return try await searchPage(body, page: page, size: size)
+        }
+        body["query"] = query
+        return try await searchPage(body, page: page, size: size, path: "search/smart", ordered: false)
     }
 
     // MARK: - Asset updates (need the optional `asset.update` key permission)
