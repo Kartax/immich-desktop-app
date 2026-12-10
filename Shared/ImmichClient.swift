@@ -302,10 +302,15 @@ struct ImmichClient {
         case preview     // larger, for enlarged views
     }
 
-    func thumbnail(id: String, size: ThumbnailSize = .thumbnail) async throws -> Data {
-        let (data, _) = try await URLSession.shared.data(
-            for: request("assets/\(id)/thumbnail?size=\(size.rawValue)"))
+    func thumbnail(id: String, size: ThumbnailSize = .thumbnail,
+                   session: URLSession = .shared) async throws -> Data {
+        let (data, _) = try await session.data(for: thumbnailRequest(id: id, size: size))
         return data
+    }
+
+    /// Also the key under which a caching session stores the thumbnail.
+    func thumbnailRequest(id: String, size: ThumbnailSize) -> URLRequest {
+        request("assets/\(id)/thumbnail?size=\(size.rawValue)")
     }
 
     /// URL + auth header for streaming a video with AVPlayer (the server transcodes
