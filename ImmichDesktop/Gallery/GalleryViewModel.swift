@@ -1,19 +1,36 @@
 import Foundation
 import Observation
 
-/// Paged loader for the "All Photos" timeline. Unlike the File Provider path this
-/// never materializes the whole library: one page up front, more on demand while
-/// scrolling (`loadMoreIfNeeded`). "Jump to month" re-anchors paging with a
-/// `takenBefore` date, so no intervening pages are ever fetched.
+/// Paged loader for the gallery's Asset lists: the "All Photos" timeline, and the
+/// favorites, archive, album, person and place lists the sidebar switches between.
+/// Unlike the File Provider path this never materializes the whole library: one page
+/// up front, more on demand while scrolling (`loadMoreIfNeeded`). "Jump to month"
+/// re-anchors the timeline with a `takenBefore` date, so no intervening pages are fetched.
 @MainActor
 @Observable
 final class GalleryViewModel {
+    /// Which Assets are listed. Every source pages the same way, so selection,
+    /// deduplication and stale-load handling are shared.
+    enum Source: Hashable {
+        case timeline
+        case favorites
+        case archive
+        case album(id: String)
+        case person(id: String)
+        case city(city: String, country: String)
+    }
+
     enum Phase {
         case notConfigured
         case loading
         case loaded
         case empty
         case error(String)
+
+        var isError: Bool {
+            if case .error = self { return true }
+            return false
+        }
     }
 
     struct Section: Identifiable {
@@ -34,6 +51,7 @@ final class GalleryViewModel {
     }
 
     private(set) var phase: Phase = .loading
+    private(set) var source: Source = .timeline
     /// Flat, newest-first list of everything loaded so far (drives detail prev/next).
     private(set) var assets: [ImmichAsset] = []
     /// The same assets grouped by month for the grid's section headers.
@@ -117,7 +135,8 @@ final class GalleryViewModel {
     /// Merge exact completion metadata into the loaded date window, without
     /// fetching timeline pages or moving navigation. Offset repair stays lazy.
     func mergeUploadedAssets(_ uploaded: [ImmichAsset] = []) async {
-        guard let client, !pagingSuspended else { return }
+        // Uploads land in the timeline; other lists pick them up when reopened.
+        guard let client, !pagingSuspended, source == .timeline else { return }
         switch phase {
         case .loaded, .empty: await mergeCompletions(uploaded, client: client)
         default: return
@@ -191,6 +210,17 @@ final class GalleryViewModel {
         let loadGeneration = resetList(
             to: month.map { ImmichClient.monthRange($0).before }
         )
+        source = .timeline
+        phase = .loading
+        await loadFirstPage(forGeneration: loadGeneration)
+    }
+
+    /// Lists another source from its first page. Loads still running for the
+    /// previous source are discarded.
+    func show(_ newSource: Source) async {
+        guard client != nil, newSource != source || phase.isError else { return }
+        let loadGeneration = resetList(to: nil)
+        source = newSource
         phase = .loading
         await loadFirstPage(forGeneration: loadGeneration)
     }
@@ -203,6 +233,7 @@ final class GalleryViewModel {
         isLoadingMore = true
         let gen = generation
         let anchor = anchor
+        let source = source
         Task {
             defer { if gen == generation { isLoadingMore = false } }
             guard let client else { return }
@@ -211,8 +242,8 @@ final class GalleryViewModel {
             // loaded rows. Continue until reaching new rows or the actual end.
             while let page = candidate, !pagingSuspended, gen == generation {
                 do {
-                    let result = try await client.assetsPage(
-                        page: page, size: Self.pageSize, takenBefore: anchor)
+                    let result = try await Self.fetchPage(
+                        page, from: source, anchor: anchor, client: client)
                     guard gen == generation else { return }
                     let previousCount = assets.count
                     append(result.assets, nextPage: result.nextPage)
@@ -285,8 +316,7 @@ final class GalleryViewModel {
     private func loadFirstPage(forGeneration expectedGeneration: Int) async {
         guard expectedGeneration == generation, let client else { return }
         do {
-            let page = try await client.assetsPage(page: 1, size: Self.pageSize,
-                                                   takenBefore: anchor)
+            let page = try await Self.fetchPage(1, from: source, anchor: anchor, client: client)
             guard expectedGeneration == generation else { return }
             append(page.assets, nextPage: page.nextPage)
             phase = assets.isEmpty ? .empty : .loaded
@@ -294,6 +324,26 @@ final class GalleryViewModel {
             guard expectedGeneration == generation else { return }
             phase = .error(error.localizedDescription)
         }
+    }
+
+    private static func fetchPage(_ page: Int, from source: Source, anchor: String?,
+                                  client: ImmichClient) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
+        let result: ImmichClient.AssetPage
+        switch source {
+        case .timeline:
+            return try await client.assetsPage(page: page, size: pageSize, takenBefore: anchor)
+        case .favorites:
+            result = try await client.favoritesPage(page: page, size: pageSize)
+        case .archive:
+            result = try await client.archivePage(page: page, size: pageSize)
+        case .album(let id):
+            result = try await client.assets(inAlbum: id, page: page, size: pageSize)
+        case .person(let id):
+            result = try await client.assets(forPerson: id, page: page, size: pageSize)
+        case .city(let city, let country):
+            result = try await client.assets(inCity: city, country: country, page: page, size: pageSize)
+        }
+        return (result.assets, result.nextPage)
     }
 
     @discardableResult
