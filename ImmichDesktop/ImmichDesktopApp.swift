@@ -400,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private static func makeMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
+        @discardableResult
         func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let menu = NSMenu(title: title)
             items.forEach(menu.addItem)
