@@ -33,7 +33,16 @@ final class ThumbnailLoader {
     }
 
     func image(for id: String, size: ImmichClient.ThumbnailSize = .thumbnail) async throws -> NSImage {
-        let key = cacheKey(id, size)
+        try await load(cacheKey(id, size)) { try await $0.thumbnail(id: id, size: size) }
+    }
+
+    /// A person's face crop, for Explore.
+    func personImage(for personID: String) async throws -> NSImage {
+        try await load("person-\(personID)" as NSString) { try await $0.personThumbnail(id: personID) }
+    }
+
+    private func load(_ key: NSString,
+                      fetch: @escaping @Sendable (ImmichClient) async throws -> Data) async throws -> NSImage {
         if let cached = cache.object(forKey: key) { return cached }
         if let running = inFlight[key as String] { return try await running.value }
         guard let client else { throw URLError(.userAuthenticationRequired) }
@@ -44,7 +53,7 @@ final class ThumbnailLoader {
                     inFlight[key as String] = nil
                 }
             }
-            let data = try await client.thumbnail(id: id, size: size)
+            let data = try await fetch(client)
             try Task.checkCancellation()
             guard generations[key as String, default: 0] == generation else {
                 throw CancellationError()

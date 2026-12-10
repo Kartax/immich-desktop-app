@@ -25,6 +25,8 @@ struct GalleryView: View {
     @State private var actionPending = false
     @State private var isVisible = false
     @State private var appliedDeletionIDs = Set<String>()
+    @State private var section: GallerySection? = .photos
+    @State private var collection: GalleryCollection?
 
     init(downloadBatch: DownloadBatch, copyBatch: CopyBatch, deletionBatch: DeletionBatch, uploadBatch: UploadBatch,
          canStartOperation: @escaping () -> Bool) {
@@ -37,72 +39,19 @@ struct GalleryView: View {
     }
 
     var body: some View {
-        ZStack {
-            switch model.phase {
-            case .loading:
-                ProgressView("Loading Assets…")
-            case .notConfigured:
-                ContentUnavailableView {
-                    Label("Not Configured", systemImage: "gearshape")
-                } description: {
-                    Text("Configure your Immich server in Settings first.")
-                }
-            case .empty:
-                ContentUnavailableView {
-                    Label("No Assets", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text("Drop image or video files here to upload originals to your Immich library.")
-                } actions: {
-                    if model.anchor != nil {
-                        Button("Show Latest") { jump(toMonth: nil) }
-                    }
-                }
-            case .error(let message):
-                ContentUnavailableView {
-                    Label("Couldn't Load Assets", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Retry") {
-                        selectedIndex = nil
-                        Task { await loadInitialGallery() }
-                    }
-                }
-            case .loaded:
-                grid
+        NavigationSplitView {
+            List(GallerySection.allCases, selection: $section) { item in
+                Label(item.title, systemImage: item.symbol).tag(item)
             }
-
-            if let index = selectedIndex {
-                AssetDetailView(
-                    model: model,
-                    loader: loader,
-                    index: index,
-                    canCopy: operationsIdle && !actionPending,
-                    canDownload: operationsIdle && !actionPending,
-                    showDelete: deletionBatch.allowDeletions,
-                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
-                    deletePermissionMissing: deletionBatch.permission == .missing,
-                    onNavigate: { selectedIndex = $0 },
-                    onCopy: { startCopy(assets: [$0]) },
-                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
-                    onDelete: { confirmDeletion(assets: [$0]) },
-                    onClose: { selectedIndex = nil }
-                )
-            }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
+            // Switching lists resets the loaded Assets that running operations
+            // and their retry selection refer to.
+            .disabled(operationRunning || actionPending)
+        } detail: {
+            detail
+                .navigationTitle(collection?.title ?? section?.title ?? "Immich Desktop")
         }
-        .frame(minWidth: 640, minHeight: 480)
-        // Keep the app-owned batch observable while the gallery is still loading
-        // or has temporarily failed to load its timeline.
-        .overlay(alignment: .topTrailing) {
-            if selectedIndex == nil {
-                galleryControls
-            }
-        }
-        .overlay(alignment: .top) {
-            if selectedIndex != nil && copyBatch.isRunning {
-                selectionBar.padding(.top, 52)
-            }
-        }
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 copyResultBanner
@@ -164,6 +113,132 @@ struct GalleryView: View {
         .onChange(of: downloadBatch.result) { _, _ in
             restoreRetryableSelection()
         }
+        .onChange(of: section) { _, newSection in
+            selectedIndex = nil
+            collection = nil
+            if let source = newSection?.source { show(source) }
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch (section, collection) {
+        case (.albums, nil):
+            AlbumsGrid(loader: loader, onOpen: open)
+        case (.explore, nil):
+            ExploreView(loader: loader, onOpen: open)
+        default:
+            assetBrowser
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let collection, selectedIndex == nil {
+                        collectionHeader(collection)
+                    }
+                }
+        }
+    }
+
+    private func collectionHeader(_ collection: GalleryCollection) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                self.collection = nil
+            } label: {
+                Label(section?.title ?? "Back", systemImage: "chevron.left")
+            }
+            .buttonStyle(.borderless)
+            .disabled(operationRunning || actionPending)
+            Text(collection.title)
+                .font(.title2.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func open(_ collection: GalleryCollection) {
+        guard !operationRunning, !actionPending else { return }
+        selectedIndex = nil
+        self.collection = collection
+        show(collection.source)
+    }
+
+    private func show(_ source: GalleryViewModel.Source) {
+        Task {
+            await model.show(source)
+            restoreRetryableSelection()
+        }
+    }
+
+    /// The Asset list for the current source, with the enlarged view on top.
+    private var assetBrowser: some View {
+        ZStack {
+            switch model.phase {
+            case .loading:
+                ProgressView("Loading Assets…")
+            case .notConfigured:
+                ContentUnavailableView {
+                    Label("Not Configured", systemImage: "gearshape")
+                } description: {
+                    Text("Configure your Immich server in Settings first.")
+                }
+            case .empty:
+                ContentUnavailableView {
+                    Label("No Assets", systemImage: "photo.on.rectangle")
+                } description: {
+                    if model.source == .timeline {
+                        Text("Drop image or video files here to upload originals to your Immich library.")
+                    }
+                } actions: {
+                    if model.anchor != nil {
+                        Button("Show Latest") { jump(toMonth: nil) }
+                    }
+                }
+            case .error(let message):
+                ContentUnavailableView {
+                    Label("Couldn't Load Assets", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry") {
+                        selectedIndex = nil
+                        Task { await loadInitialGallery() }
+                    }
+                }
+            case .loaded:
+                grid
+            }
+
+            if let index = selectedIndex {
+                AssetDetailView(
+                    model: model,
+                    loader: loader,
+                    index: index,
+                    canCopy: operationsIdle && !actionPending,
+                    canDownload: operationsIdle && !actionPending,
+                    showDelete: deletionBatch.allowDeletions,
+                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
+                    deletePermissionMissing: deletionBatch.permission == .missing,
+                    onNavigate: { selectedIndex = $0 },
+                    onCopy: { startCopy(assets: [$0]) },
+                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
+                    onDelete: { confirmDeletion(assets: [$0]) },
+                    onClose: { selectedIndex = nil }
+                )
+            }
+        }
+        // Keep the app-owned batch observable while the gallery is still loading
+        // or has temporarily failed to load its timeline.
+        .overlay(alignment: .topTrailing) {
+            if selectedIndex == nil {
+                galleryControls
+            }
+        }
+        .overlay(alignment: .top) {
+            if selectedIndex != nil && copyBatch.isRunning {
+                selectionBar.padding(.top, 52)
+            }
+        }
     }
 
     private var grid: some View {
@@ -222,7 +297,7 @@ struct GalleryView: View {
             if model.selectionCount > 0 && !operationRunning {
                 selectionActions
             }
-            if case .loaded = model.phase, !model.yearGroups.isEmpty {
+            if case .loaded = model.phase, model.source == .timeline, !model.yearGroups.isEmpty {
                 jumpMenu
             }
         }
