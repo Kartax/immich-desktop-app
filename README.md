@@ -46,6 +46,23 @@ The gallery can optionally delete Assets after you enable **Allow deletions** in
   them into Finder's **All Photos** entry point to upload into your existing library.
   See the validation limits below before relying on Finder moves.
 
+## Watched folders (automatic backup)
+
+In **Settings → Watched Folders**, add one or more folders (Desktop, Downloads, a
+screenshots folder). While the app runs, new or changed photos and videos that
+appear directly in those folders are uploaded to Immich automatically, using the
+same upload batch (and server-side duplicate detection) as the gallery.
+
+- Files are uploaded once their size has stopped changing for about two seconds, so
+  partially written downloads are skipped until complete.
+- Only images and videos are uploaded; hidden files, packages, audio and other
+  types are ignored. Subfolders are not watched.
+- Adding a folder backs up only files that appear afterwards, not what is already
+  there. On launch, files modified since the last fully successful upload are picked
+  up, so changes made while the app was closed are not missed.
+- If a folder is moved or deleted, or macOS revokes access, the row shows
+  "Access lost": remove it and add it again.
+
 ## Finder structure
 
 ```

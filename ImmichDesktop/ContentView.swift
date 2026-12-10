@@ -3,6 +3,7 @@ import ServiceManagement
 
 struct ContentView: View {
     @Bindable var deletionBatch: DeletionBatch
+    var watchedFolders: WatchedFolderBackup
     /// Closes the hosting window. Injected by the AppKit status-item controller that
     /// owns the settings window (there is no SwiftUI presentation to `dismiss`).
     var onClose: () -> Void = {}
@@ -103,6 +104,39 @@ struct ContentView: View {
                 }
             } header: {
                 Text("Gallery deletions")
+            }
+            Section {
+                ForEach(watchedFolders.folders) { folder in
+                    let lost = watchedFolders.inaccessible.contains(folder.id)
+                    HStack {
+                        Toggle(isOn: Binding(
+                            get: { folder.isEnabled },
+                            set: { watchedFolders.setEnabled($0, for: folder.id) })) {
+                            VStack(alignment: .leading) {
+                                Text(folder.displayName)
+                                Text(lost ? "Access lost. Remove and add this folder again." : folder.path)
+                                    .font(.caption)
+                                    .foregroundStyle(lost ? Color.red : Color.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        Button { watchedFolders.remove(folder.id) } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Stop watching this folder")
+                    }
+                }
+                Button("Add Folder…") { chooseWatchedFolder() }
+                Text("New photos and videos that appear directly in these folders are uploaded while the app runs. Subfolders and files already there are not included.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let error = watchedFolders.lastError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            } header: {
+                Text("Watched Folders")
             }
             Section {
                 Toggle("Run on startup", isOn: $runOnStartup)
@@ -250,6 +284,17 @@ struct ContentView: View {
         default:
             break
         }
+    }
+
+    @MainActor
+    private func chooseWatchedFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Watch"
+        guard panel.runModal() == .OK else { return }
+        panel.urls.forEach { watchedFolders.add($0) }
     }
 
     @MainActor
