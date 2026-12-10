@@ -177,6 +177,15 @@ final class GalleryViewModel {
         }
     }
 
+    /// Replaces a loaded Asset with the server's current copy after an edit.
+    func refresh(assetID: String) async {
+        guard let client, let i = indexById[assetID],
+              let fresh = try? await client.asset(id: assetID),
+              let j = indexById[assetID], j == i else { return }
+        assets[i] = fresh
+        regroup()
+    }
+
     /// Whether Assets with `change` applied drop out of a list of `source`.
     /// Album lists include archived Assets, so they keep them.
     static func removes(_ change: AssetChange, from source: Source) -> Bool {
