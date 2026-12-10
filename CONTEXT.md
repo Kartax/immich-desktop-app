@@ -39,3 +39,6 @@ _Avoid_: Import job, upload session
 **Device import**:
 Reading photos and videos from a connected iPhone, camera or SD card and handing the originals to an Upload batch. Already-imported files are remembered locally per device; deletion from the device happens only after the user opts in and only for files whose upload succeeded.
 _Avoid_: Sync, backup
+**Bulk import**:
+A resumable, app-owned import of whole folders or a Google Takeout export (extracted folders or zip files) through Upload batches, so the server's checksum de-duplication applies. Takeout metadata (capture date, location, description, favorites, archive state, albums) is applied to Assets the import created; Assets that already existed keep their state and only gain album membership. Progress is journaled so a stopped import resumes without re-uploading, and it continues when its window closes.
+_Avoid_: Migration, sync

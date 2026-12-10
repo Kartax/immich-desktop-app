@@ -12,13 +12,24 @@ final class UploadBatch {
         let filename: String
         let message: String
         fileprivate let source: Source?
+        /// Local path of the file, when known; lets a caller tell same-named files apart.
+        var sourcePath: String?
+    }
+
+    /// What the server answered for one source file, keyed by its local path.
+    struct UploadedSource {
+        let asset: ImmichAsset
+        let alreadyExisted: Bool
     }
 
     fileprivate final class Source {
         let url: URL
+        /// Capture date to use when the file carries none of its own (see `uploadFile`).
+        let dateFallback: Date?
         private let scoped: Bool
-        init(_ url: URL) {
+        init(_ url: URL, dateFallback: Date? = nil) {
             self.url = url
+            self.dateFallback = dateFallback
             scoped = url.startAccessingSecurityScopedResource()
         }
         deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -36,6 +47,7 @@ final class UploadBatch {
     private(set) var retrying = false
     private(set) var wasCancelled = false
     private(set) var uploadedAssets: [ImmichAsset] = []
+    private(set) var uploadedBySource: [String: UploadedSource] = [:]
     private(set) var connectionID: String?
 
     var summary: String {
@@ -62,9 +74,11 @@ final class UploadBatch {
     private var cancelRequested = false
     private var dropGeneration = UUID()
 
-    func start(urls: [URL]) {
+    /// `dateFallbacks` (by local path) supply a capture date for files that have no
+    /// embedded one; embedded dates always win.
+    func start(urls: [URL], dateFallbacks: [String: Date] = [:]) {
         guard !urls.isEmpty else { return }
-        let sources = urls.filter(\.isFileURL).map(Source.init)
+        let sources = urls.filter(\.isFileURL).map { Source($0, dateFallback: dateFallbacks[$0.path]) }
         guard prepare(filenames: urls.map(\.lastPathComponent)) else { return }
         failures += urls.filter { !$0.isFileURL }.map {
             Failure(filename: $0.lastPathComponent,
@@ -170,6 +184,7 @@ final class UploadBatch {
         }
         failures = []
         uploadedAssets = []
+        uploadedBySource = [:]
         queue = []
         nextIndex = 0
         pendingProviders = 0
@@ -214,12 +229,15 @@ final class UploadBatch {
                     }
                 }
                 do {
-                    let result = try await client.uploadFile(at: source.url, progress: progress)
+                    let result = try await client.uploadFile(at: source.url, progress: progress,
+                                                            dateFallback: source.dateFallback)
                     observer.cancel()
                     sourceCompleted = true
                     completedCount += 1
                     if result.alreadyExisted { alreadyExistedCount += 1 }
                     uploadedAssets.append(result.asset)
+                    uploadedBySource[source.url.path] = UploadedSource(asset: result.asset,
+                                                                       alreadyExisted: result.alreadyExisted)
                     UploadActivity.recordCompletion(client: client, asset: result.asset)
                     revision += 1
                     break
@@ -240,7 +258,7 @@ final class UploadBatch {
                     else { unavailable = !FileManager.default.isReadableFile(atPath: source.url.path) }
                     failures.append(Failure(filename: source.url.lastPathComponent,
                         message: unavailable ? "Source unavailable. Drop the original file again." : error.localizedDescription,
-                        source: unavailable ? nil : source))
+                        source: unavailable ? nil : source, sourcePath: source.url.path))
                     break
                 }
             }
@@ -260,7 +278,8 @@ final class UploadBatch {
             // the client's checksum handling. Never remove any original.
             for source in queue.compactMap({ $0 }) {
                 failures.append(Failure(filename: source.url.lastPathComponent,
-                    message: "Not completed. Retry this file, or drop it again if unavailable.", source: source))
+                    message: "Not completed. Retry this file, or drop it again if unavailable.", source: source,
+                    sourcePath: source.url.path))
             }
         }
         queue = []
