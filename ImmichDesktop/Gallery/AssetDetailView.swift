@@ -54,6 +54,12 @@ struct AssetDetailView: View {
             if canUpdate { onChange(.favorite(!isFavorite), asset) }
             return .handled
         }
+        .onKeyPress(.space) {
+            // Space toggles the viewer like Quick Look; videos keep it for play/pause.
+            guard !isVideo else { return .ignored }
+            onClose()
+            return .handled
+        }
         .onExitCommand { onClose() }
         .onAppear { focused = true }
         .task(id: asset.id) { await load() }

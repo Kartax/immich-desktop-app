@@ -15,6 +15,8 @@ struct GalleryView: View {
     @State private var loader = ThumbnailLoader()
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
+    /// The keyboard cursor in the grid: arrow keys move it, Space or Return opens it.
+    @State private var focusedAssetID: String?
     @State private var gridWidth: CGFloat = 0
     @AppStorage("galleryRowHeight") private var rowHeight = 235.0
     @State private var uploadRevision = ""
@@ -93,13 +95,13 @@ struct GalleryView: View {
             return uploadBatch.start(providers: providers)
         }
         .background {
-            GalleryCopyCommandHandler {
+            GalleryKeyHandler(onCopy: {
                 if let index = selectedIndex {
                     startCopy(assets: [model.assets[index]])
                 } else {
                     startCopy(assets: model.selectedAssets)
                 }
-            }
+            }, onGridKey: handleGridKey)
         }
         .task {
             uploadRevision = UploadActivity.revision
@@ -141,6 +143,11 @@ struct GalleryView: View {
         } message: {
             Text(updateError ?? "")
         }
+        // The viewer leaves the cursor on the last Asset it showed.
+        .onChange(of: selectedAssetID) { _, id in
+            if let id { focusedAssetID = id }
+        }
+        .onChange(of: model.source) { _, _ in focusedAssetID = nil }
         .onChange(of: section) { _, newSection in
             selectedIndex = nil
             collection = nil
@@ -343,9 +350,9 @@ struct GalleryView: View {
     }
 
     private var grid: some View {
-        let rowWidth = gridWidth - 2 * Self.gridPadding
-            - (showsScrubber ? TimelineScrubber.width : 0)
-        return ScrollView {
+        let rowWidth = gridRowWidth
+        return ScrollViewReader { proxy in
+        ScrollView {
             VStack(spacing: 0) {
                 LazyVStack(alignment: .leading, spacing: Self.tileSpacing,
                            pinnedViews: [.sectionHeaders]) {
@@ -382,6 +389,12 @@ struct GalleryView: View {
             }
         }
         .scrollPosition(id: $scrollPosition)
+        .onChange(of: focusedAssetID) { _, id in
+            // Rows are the scroll targets; nil anchor scrolls only as far as needed.
+            guard let id, let row = navigationRows().first(where: { $0.contains { $0.id == id } }),
+                  let rowID = row.first?.id else { return }
+            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(rowID) }
+        }
         // The scrubber takes the scroller's place on the right edge, as on the web.
         .scrollIndicators(showsScrubber ? .never : .automatic)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
@@ -393,6 +406,46 @@ struct GalleryView: View {
                     .padding(.vertical, 8)
             }
         }
+        }
+    }
+
+    private var gridRowWidth: CGFloat {
+        gridWidth - 2 * Self.gridPadding - (showsScrubber ? TimelineScrubber.width : 0)
+    }
+
+    /// The laid-out rows as the keyboard sees them, top to bottom.
+    private func navigationRows() -> [[GridNavigation.Tile]] {
+        displayedMonths.flatMap(\.days).flatMap { rows(for: $0, width: gridRowWidth) }.map { row in
+            var x = 0.0
+            return row.tiles.map { tile in
+                defer { x += Double(tile.width + Self.tileSpacing) }
+                return GridNavigation.Tile(id: tile.asset.id, minX: x, maxX: x + Double(tile.width))
+            }
+        }
+    }
+
+    private func handleGridKey(_ key: GalleryKeyHandler.GridKey, listHasFocus: Bool) -> Bool {
+        guard selectedIndex == nil, case .loaded = model.phase else { return false }
+        switch key {
+        case .open:
+            guard let id = focusedAssetID, let index = model.assets.firstIndex(where: { $0.id == id })
+            else { return false }
+            selectedIndex = index
+        case .clear:
+            guard focusedAssetID != nil else { return false }
+            focusedAssetID = nil
+        case .move(let direction):
+            if let id = focusedAssetID, model.assets.contains(where: { $0.id == id }) {
+                if let next = GridNavigation.move(from: id, direction, rows: navigationRows()) {
+                    focusedAssetID = next
+                }
+            } else {
+                // Leave the sidebar its own arrow keys until the grid has a cursor.
+                guard !listHasFocus else { return false }
+                focusedAssetID = scrollPosition ?? model.assets.first?.id
+            }
+        }
+        return true
     }
 
     private func cell(for asset: ImmichAsset) -> some View {
@@ -400,6 +453,7 @@ struct GalleryView: View {
             asset: asset,
             loader: loader,
             isSelected: model.isSelected(asset.id),
+            isFocused: focusedAssetID == asset.id,
             selectionDisabled: operationRunning || actionPending,
             onToggleSelection: { withShift in
                 guard !operationRunning, !actionPending else { return }
@@ -1046,6 +1100,7 @@ private struct GalleryCell: View {
     let asset: ImmichAsset
     let loader: ThumbnailLoader
     let isSelected: Bool
+    let isFocused: Bool
     let selectionDisabled: Bool
     let onToggleSelection: (Bool) -> Void
     let onOpen: () -> Void
@@ -1107,6 +1162,13 @@ private struct GalleryCell: View {
                     .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 3)
                     .padding(1)
             }
+            .overlay {
+                if isFocused && !isSelected {
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.accentColor.opacity(0.7), lineWidth: 2)
+                        .padding(1)
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { onOpen() }
             .onHover { isHovering = $0 }
@@ -1147,18 +1209,25 @@ private struct WindowTitleSetter: NSViewRepresentable {
     }
 }
 
-private struct GalleryCopyCommandHandler: NSViewRepresentable {
+private struct GalleryKeyHandler: NSViewRepresentable {
+    enum GridKey { case move(GridNavigation.Direction), open, clear }
+
     let onCopy: () -> Void
+    /// Returns whether the key was used; `listHasFocus` is true while a list such
+    /// as the sidebar holds keyboard focus.
+    let onGridKey: (GridKey, _ listHasFocus: Bool) -> Bool
 
     func makeNSView(context: Context) -> CommandView {
         let view = CommandView()
         view.onCopy = onCopy
+        view.onGridKey = onGridKey
         view.installMonitor()
         return view
     }
 
     func updateNSView(_ view: CommandView, context: Context) {
         view.onCopy = onCopy
+        view.onGridKey = onGridKey
     }
 
     static func dismantleNSView(_ view: CommandView, coordinator: ()) {
@@ -1167,18 +1236,27 @@ private struct GalleryCopyCommandHandler: NSViewRepresentable {
 
     final class CommandView: NSView {
         var onCopy: (() -> Void)?
+        var onGridKey: ((GridKey, Bool) -> Bool)?
         private var monitor: Any?
+
+        private static let gridKeys: [UInt16: GridKey] = [
+            123: .move(.left), 124: .move(.right), 125: .move(.down), 126: .move(.up),
+            49: .open, 36: .open, 76: .open, 53: .clear,
+        ]
 
         func installMonitor() {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window,
                       event.window === window, window.isKeyWindow,
-                      !(window.firstResponder is NSTextView),
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                        .subtracting(.capsLock) == .command,
-                      event.charactersIgnoringModifiers?.lowercased() == "c" else { return event }
-                self.onCopy?()
-                return nil
+                      !(window.firstResponder is NSTextView) else { return event }
+                let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.capsLock, .numericPad, .function])
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+                    self.onCopy?()
+                    return nil
+                }
+                guard modifiers.isEmpty, let key = Self.gridKeys[event.keyCode] else { return event }
+                return self.onGridKey?(key, window.firstResponder is NSTableView) == true ? nil : event
             }
         }
 
