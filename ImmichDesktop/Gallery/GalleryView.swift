@@ -293,7 +293,7 @@ struct GalleryView: View {
         }
         .scrollPosition(id: $scrollPosition)
         // The scrubber takes the scroller's place on the right edge, as on the web.
-        .scrollIndicators(showsScrubber ? .hidden : .automatic)
+        .scrollIndicators(showsScrubber ? .never : .automatic)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
         .overlay(alignment: .trailing) {
             if showsScrubber {
