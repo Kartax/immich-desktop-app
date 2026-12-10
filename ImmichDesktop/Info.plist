@@ -22,6 +22,8 @@
     <string>AppIcon</string>
     <key>NSHumanReadableCopyright</key>
     <string></string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Immich Desktop reads your Photos library only when you choose Move Photos Library, to copy your originals, favorites and albums to your Immich server.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

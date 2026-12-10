@@ -36,6 +36,8 @@ final class UploadBatch {
     private(set) var retrying = false
     private(set) var wasCancelled = false
     private(set) var uploadedAssets: [ImmichAsset] = []
+    /// Source file to resulting asset, so callers can map their own files to Immich ids.
+    private(set) var uploadedAssetsByURL: [URL: ImmichAsset] = [:]
     private(set) var connectionID: String?
 
     var summary: String {
@@ -170,6 +172,7 @@ final class UploadBatch {
         }
         failures = []
         uploadedAssets = []
+        uploadedAssetsByURL = [:]
         queue = []
         nextIndex = 0
         pendingProviders = 0
@@ -220,6 +223,7 @@ final class UploadBatch {
                     completedCount += 1
                     if result.alreadyExisted { alreadyExistedCount += 1 }
                     uploadedAssets.append(result.asset)
+                    uploadedAssetsByURL[source.url] = result.asset
                     UploadActivity.recordCompletion(client: client, asset: result.asset)
                     revision += 1
                     break

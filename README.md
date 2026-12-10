@@ -103,6 +103,33 @@ large videos therefore require additional free local disk space during upload.
 Stop or wait for unfinished gallery and Finder transfers before changing the server,
 API key, grouping hierarchy, or removing the Finder domain.
 
+### Moving an Apple Photos library into Immich
+
+**Move Photos Library…** (status-bar menu or File menu) copies a Photos library to
+Immich once, resumably. macOS asks for Photos access the first time; the window then
+shows photo, video, album and favorite counts before anything starts.
+
+- Originals are exported with `PHAssetResourceManager` (iCloud-only originals are
+  downloaded) under their original file names, uploaded 25 items at a time through the
+  normal upload batch, and the temporary files are deleted after each batch. Immich
+  reads capture date and GPS from the files' EXIF; the server skips duplicates.
+- Edits made in Photos are not applied: the unedited original is moved. Only the main
+  file is moved for RAW+JPEG pairs. Nothing is removed from Photos.
+- **Live Photos** upload as a still plus its paired video (two uploads). Immich links
+  them on the server from the shared content identifier; this app does not link them.
+- After the upload, favorites are set in Immich and albums are recreated by name
+  (an existing Immich album with the same name is reused). Smart albums, shared albums
+  and folder structure are not migrated.
+- Progress (Photos item to Immich id, album mapping, failures) is kept in
+  `~/Library/Application Support/PhotosMigration/state.json` inside the app's sandbox
+  container. Pause, quit, or relaunch and press **Continue Moving**; a different
+  Immich server starts over. Failed items are retried on the next run.
+
+Extra API-key permissions: `asset.upload` (required), `asset.update` (favorites),
+and `album.read`, `album.create`, `albumAsset.create` (albums). Without the optional
+ones the window says what will be skipped. Keys do not need to be recreated to add
+them: edit the key in Immich and reopen the window.
+
 ### Copying Assets from the gallery
 
 Copy prepares all requested originals before replacing the clipboard. Progress and

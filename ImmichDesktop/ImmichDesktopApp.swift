@@ -19,10 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var galleryWindow: NSWindow?
+    private var photosMigrationWindow: NSWindow?
     private let downloadBatch = DownloadBatch()
     private let copyBatch = CopyBatch()
     private let deletionBatch = DeletionBatch()
     private let uploadBatch = UploadBatch()
+    private lazy var photosMigration = PhotosMigration(uploadBatch: uploadBatch)
     private var uploadStatusMenuItem: NSMenuItem?
     private var domainActivationTask: Task<Void, Never>?
     private var terminationInProgress = false
@@ -211,6 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         finder.target = self
         finder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Open Finder")
         finder.isEnabled = AppConfig.isConfigured
+        let migrate = menu.addItem(withTitle: "Move Photos Library…", action: #selector(AppDelegate.openPhotosMigration), keyEquivalent: "")
+        migrate.target = self
+        migrate.isEnabled = AppConfig.isConfigured
         menu.addItem(withTitle: "Open Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
@@ -276,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func openGallery() { showGallery() }
+    @objc private func openPhotosMigration() { showPhotosMigration() }
 
     @objc private func openFinder() {
         let activationTask = domainActivationTask
@@ -297,6 +303,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationInProgress else { return .terminateLater }
+        if photosMigration.isBusy {
+            let alert = NSAlert()
+            alert.messageText = "Photos library move in progress"
+            alert.informativeText = "Quitting pauses the move. Items already uploaded stay in Immich, and the move continues where it stopped the next time you open Move Photos Library."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep Moving")
+            alert.addButton(withTitle: "Pause and Quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            photosMigration.pause()
+        }
         if uploadBatch.isRunning {
             let alert = NSAlert()
             alert.messageText = "Uploads in progress"
@@ -331,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         terminationInProgress = true
         Task { @MainActor in
+            await photosMigration.waitForCompletion()
             await uploadBatch.waitForCompletion()
             await deletionBatch.waitForCompletion()
             while downloadBatch.phase == .running {
@@ -399,6 +416,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         galleryWindow?.makeKeyAndOrderFront(nil)
     }
 
+    // MARK: - Photos library migration window (AppKit-hosted SwiftUI)
+
+    @MainActor private func showPhotosMigration() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if photosMigrationWindow == nil {
+            let window = NSWindow(contentViewController:
+                NSHostingController(rootView: PhotosMigrationView(migration: photosMigration)))
+            window.title = "Move Photos Library"
+            window.styleMask = [.titled, .closable, .resizable]
+            window.setContentSize(NSSize(width: 520, height: 480))
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.delegate = self
+            photosMigrationWindow = window
+        }
+        photosMigrationWindow?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === galleryWindow {
@@ -407,9 +443,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.contentViewController = nil
             galleryWindow = nil
         }
+        if window === photosMigrationWindow {
+            // The migration itself is app-owned and keeps running without its window.
+            window.contentViewController = nil
+            photosMigrationWindow = nil
+        }
         // While a window is open the app shows a Dock icon and main menu, so it can
         // be switched to like any other app; with none left it is menu-bar only again.
-        let windowRemains = [settingsWindow, galleryWindow].contains { other in
+        let windowRemains = [settingsWindow, galleryWindow, photosMigrationWindow].contains { other in
             guard let other, other !== window else { return false }
             return other.isVisible || other.isMiniaturized
         }
@@ -450,6 +491,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item("Quit Immich Desktop", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("File", [
+            item("Move Photos Library…", #selector(AppDelegate.openPhotosMigration)),
+            .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
         // Without an Edit menu, text fields get no Cut/Copy/Paste key equivalents.
