@@ -472,6 +472,39 @@ struct GalleryView: View {
             .disabled(!operationsIdle || actionPending)
         }
         .onAppear { model.loadMoreIfNeeded(after: asset) }
+        .onDrag { dragProvider(for: asset) }
+    }
+
+    /// Dragging a tile to Finder or another app hands over the original, which is
+    /// downloaded only when the drop lands.
+    private func dragProvider(for asset: ImmichAsset) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.suggestedName = asset.originalFileName
+        guard let client = loader.client else { return provider }
+        let name = asset.originalFileName
+        let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
+        let id = asset.id
+        provider.registerFileRepresentation(forTypeIdentifier: type.identifier,
+                                            visibility: .all) { completion in
+            let progress = Progress(totalUnitCount: 1)
+            let task = Task {
+                do {
+                    // A folder of its own keeps the original file name without collisions.
+                    let folder = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = try await client.downloadOriginal(
+                        id: id, to: folder.appendingPathComponent(name))
+                    progress.completedUnitCount = 1
+                    completion(file, false, nil)
+                } catch {
+                    completion(nil, false, error)
+                }
+            }
+            progress.cancellationHandler = { task.cancel() }
+            return progress
+        }
+        return provider
     }
 
     private struct GridRow: Identifiable {
