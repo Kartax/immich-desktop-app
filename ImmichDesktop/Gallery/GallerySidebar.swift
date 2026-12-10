@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, explore, memories, map, albums, favorites, archive, duplicates, trash
+    case photos, explore, people, memories, map, albums, favorites, archive, duplicates, trash
 
     var id: Self { self }
 
@@ -10,6 +10,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .photos: "Photos"
         case .explore: "Explore"
+        case .people: "People"
         case .albums: "Albums"
         case .favorites: "Favorites"
         case .archive: "Archive"
@@ -24,6 +25,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .photos: "photo.on.rectangle"
         case .explore: "sparkle.magnifyingglass"
+        case .people: "person.2"
         case .albums: "rectangle.stack"
         case .favorites: "heart"
         case .archive: "archivebox"
@@ -42,7 +44,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash
-        case .explore, .albums, .memories, .map, .duplicates: nil
+        case .explore, .people, .albums, .memories, .map, .duplicates: nil
         }
     }
 }

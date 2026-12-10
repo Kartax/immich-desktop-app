@@ -176,6 +176,14 @@ Removing copies needs **Allow deletions** and the key's
 `duplicate.read`, `duplicate.delete` and `asset.delete` permissions; copies go to the
 server's trash, or are deleted if its trash is off.
 
+### People
+
+**People** lists everyone Immich's face recognition found, as Named, Unnamed and
+Hidden. Type a name under an unnamed face and press Return; a name that already exists
+offers to merge the two. Right-click a person to rename, merge into someone else, or
+hide them. Needs the key's `person.read`, `person.statistics` and `person.update`
+permissions (`person.merge` for merging).
+
 ## Project layout
 
 | Path | Purpose |

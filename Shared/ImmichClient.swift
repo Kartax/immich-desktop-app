@@ -586,6 +586,47 @@ struct ImmichClient {
         return resp.people.filter { ($0.isHidden ?? false) == false && !($0.name ?? "").isEmpty }
     }
 
+    /// One page of every person, named or not, in the server's order (most faces first);
+    /// hidden people too when `withHidden`.
+    func peoplePage(page: Int, size: Int = 500, withHidden: Bool = true) async throws -> (people: [ImmichPerson], hasNextPage: Bool, total: Int?) {
+        struct Page: Decodable { let people: [ImmichPerson]; let hasNextPage: Bool?; let total: Int? }
+        let (data, response) = try await session.data(for: request("people?withHidden=\(withHidden)&page=\(page)&size=\(size)"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let decoded = try JSONDecoder().decode(Page.self, from: data)
+        return (decoded.people, decoded.hasNextPage ?? false, decoded.total)
+    }
+
+    /// How many Assets show the person.
+    func personAssetCount(id: String) async throws -> Int {
+        struct Statistics: Decodable { let assets: Int }
+        let (data, response) = try await session.data(for: request("people/\(id)/statistics"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(Statistics.self, from: data).assets
+    }
+
+    func updatePerson(id: String, name: String? = nil, isHidden: Bool? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let name { body["name"] = name }
+        if let isHidden { body["isHidden"] = isHidden }
+        guard !body.isEmpty else { return }
+        try await send("people/\(id)", method: "PUT", body: body)
+    }
+
+    /// Merges `others` into `target`, whose name is kept. Uses POST /people/merge and
+    /// falls back to the older per-person endpoint on servers without it.
+    func mergePeople(into target: String, others: [String]) async throws {
+        guard !others.isEmpty else { return }
+        var req = request("people/merge")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["ids": [target] + others])
+        let (_, response) = try await session.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if (200...299).contains(code) { return }
+        guard code == 404 || code == 405 else { throw URLError(.badServerResponse) }
+        try await send("people/\(target)/merge", method: "POST", body: ["ids": others])
+    }
+
     /// The person's face crop (JPEG).
     func personThumbnail(id: String) async throws -> Data {
         let (data, response) = try await session.data(for: request("people/\(id)/thumbnail"))

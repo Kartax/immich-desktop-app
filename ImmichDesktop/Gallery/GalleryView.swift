@@ -174,6 +174,8 @@ struct GalleryView: View {
             AlbumsGrid(loader: loader, onOpen: open)
         case (.explore, nil):
             ExploreView(loader: loader, onOpen: open)
+        case (.people, nil):
+            PeopleView(loader: loader, onOpen: open)
         case (.memories, nil):
             MemoriesView(loader: loader, onOpen: open)
         case (.map, nil):
