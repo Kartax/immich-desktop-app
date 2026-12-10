@@ -222,6 +222,40 @@ failed and skipped files and warnings with reasons and can be saved as a text fi
 archive, date, location), `album.read`, `album.create` and `albumAsset.create`. The
 window warns when the server reports that the key lacks one (needs `apiKey.read`).
 
+### Reviewing duplicates
+
+**Duplicates** in the gallery sidebar lists the sets Immich's duplicate detection found,
+side by side with resolution, file size and date. Click a copy to keep or discard it,
+then **Keep Checked, Trash Others**, or **Not Duplicates** to keep every copy.
+
+- **Same Shot** sets have every file captured at the same second: copies of one photo,
+  such as a Google Takeout or Photos copy of something already uploaded. Only these can
+  be resolved in bulk with **Keep Best Copy in All…**.
+- **Similar** sets are pictures Immich thinks look alike (bursts, consecutive
+  screenshots). They are often different photos, so they are resolved one at a time.
+
+The checked copy defaults to Immich's suggestion, else the largest file, and a favorite
+is always kept. Immich synchronizes metadata across the set when it resolves it.
+Removing copies needs **Allow deletions** and the key's
+`duplicate.read`, `duplicate.delete` and `asset.delete` permissions; copies go to the
+server's trash, or are deleted if its trash is off.
+
+### People
+
+**People** lists everyone Immich's face recognition found, as Named, Unnamed and
+Hidden. Type a name under an unnamed face and press Return; a name that already exists
+offers to merge the two. Right-click a person to rename, merge into someone else, or
+hide them. Needs the key's `person.read`, `person.statistics` and `person.update`
+permissions (`person.merge` for merging).
+
+### Spotlight
+
+With **Show photos in Spotlight** on (Settings), the library's people, places, dates,
+captions and file names are added to Spotlight; choosing a result opens the photo in
+the gallery. Only text is indexed, not thumbnails. The first pass indexes everything,
+later passes every 6 hours only what changed, with a full pass weekly so deleted photos
+drop out. Turning it off removes the app's items from Spotlight.
+
 ### Copying Assets from the gallery
 
 Copy prepares all requested originals before replacing the clipboard. Progress and

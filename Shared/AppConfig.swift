@@ -25,6 +25,7 @@ enum AppConfig {
         var configurationVersion: Int?
         var allowDeletions: Bool? // nil → false, including upgrades.
         var allowAIChanges: Bool? // nil → false: AI tools may read the library but not change it.
+        var spotlightIndexing: Bool? // nil → false: the library is not added to Spotlight.
         var showTimeline: Bool?   // nil → true (default on, so old config files show all views)
         var showPersons: Bool?
         var showPlaces: Bool?
@@ -86,6 +87,12 @@ enum AppConfig {
     static var allowAIChanges: Bool {
         get { load().allowAIChanges ?? false }
         set { var s = load(); s.allowAIChanges = newValue; store(s) }
+    }
+
+    /// Adds the library's people, places, dates and file names to Spotlight.
+    static var spotlightIndexing: Bool {
+        get { load().spotlightIndexing ?? false }
+        set { var s = load(); s.spotlightIndexing = newValue; store(s) }
     }
 
     static var showTimeline: Bool {

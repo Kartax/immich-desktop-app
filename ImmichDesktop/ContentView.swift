@@ -23,6 +23,8 @@ struct ContentView: View {
     @State private var configurationError: String?
     @State private var runOnStartup = SMAppService.mainApp.status == .enabled
     @State private var allowAIChanges = AppConfig.allowAIChanges
+    @State private var spotlightIndexing = AppConfig.spotlightIndexing
+    private let spotlight = SpotlightIndexer.shared
     @State private var copiedMCPSetup: String?
 
     private enum Result { case ok, failed }
@@ -139,6 +141,20 @@ struct ContentView: View {
                 }
             } header: {
                 Text("Watched Folders")
+            }
+            Section {
+                Toggle("Show photos in Spotlight", isOn: $spotlightIndexing)
+                    .onChange(of: spotlightIndexing) { _, v in
+                        AppConfig.spotlightIndexing = v
+                        spotlight.apply()
+                    }
+                Text(spotlight.status.isEmpty
+                     ? "Search people, places, dates and file names from Spotlight. Choosing a result opens it in the gallery."
+                     : spotlight.status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Spotlight")
             }
             Section {
                 Toggle("Let AI tools change my library", isOn: $allowAIChanges)

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreSpotlight
 import Observation
 
 @main
@@ -44,6 +45,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         image?.isTemplate = true
         return image
     }()
+    /// A Spotlight result for an Immich photo was chosen: show it in the gallery.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return false }
+        GalleryOpenRequest.pendingAssetID = id
+        showGallery()
+        NotificationCenter.default.post(name: GalleryOpenRequest.notification, object: nil)
+        return true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Read before anything else handles an Apple event: once another event is
         // processed, currentAppleEvent no longer describes how the app was launched.
@@ -90,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         // reflect both states on the status item.
         ConnectionMonitor.shared.start()
         UpdateChecker.shared.start()
+        SpotlightIndexer.shared.apply()
         trackStatusState()
         trackDeletionState()
         trackUploadState()
