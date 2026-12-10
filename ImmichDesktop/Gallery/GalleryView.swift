@@ -33,6 +33,9 @@ struct GalleryView: View {
     @State private var collection: GalleryCollection?
     @State private var searchText = ""
     @State private var updateError: String?
+    @State private var confirmingEmptyTrash = false
+    /// Assets waiting for the user to confirm deleting them for good.
+    @State private var permanentDeletion: [ImmichAsset]?
     /// The submitted query while search results are listed.
     @State private var searchQuery: String?
 
@@ -176,6 +179,8 @@ struct GalleryView: View {
                             searchHeader(searchQuery)
                         } else if let collection {
                             collectionHeader(collection)
+                        } else if section == .trash {
+                            trashHeader
                         }
                     }
                 }
@@ -199,6 +204,49 @@ struct GalleryView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    private var trashHeader: some View {
+        HStack(spacing: 8) {
+            Text("Trash")
+                .font(.title2.weight(.semibold))
+            Spacer()
+            Button("Restore All") { runTrashAction { try await $0.restoreAllFromTrash() } }
+                .disabled(!canManageTrash || model.assets.isEmpty)
+            Button("Empty Trash…", role: .destructive) { confirmingEmptyTrash = true }
+                .disabled(!canManageTrash || model.assets.isEmpty)
+        }
+        .buttonStyle(.borderless)
+        .help(deletionBatch.permission == .missing
+              ? "Needs the API key's asset.delete permission" : "")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .confirmationDialog("Empty the Trash?", isPresented: $confirmingEmptyTrash) {
+            Button("Empty Trash", role: .destructive) { runTrashAction { try await $0.emptyTrash() } }
+        } message: {
+            Text("Every Asset in the Trash is deleted for good. This can't be undone.")
+        }
+    }
+
+    /// Trash actions need the key's asset.delete permission, not asset.update.
+    private var canManageTrash: Bool {
+        deletionBatch.permission != .missing && !operationRunning && !actionPending
+    }
+
+    /// Restore All and Empty Trash act on the server's whole trash, then reload it.
+    private func runTrashAction(_ action: @escaping (ImmichClient) async throws -> Void) {
+        guard canManageTrash, let client = loader.client else { return }
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await action(client)
+            } catch {
+                updateError = error.localizedDescription
+            }
+            await model.show(.trash)
+        }
     }
 
     private var windowTitle: String {
@@ -271,6 +319,8 @@ struct GalleryView: View {
                 ContentUnavailableView {
                     if case .search(let query) = model.source {
                         Label("No Results for \u{201C}\(query)\u{201D}", systemImage: "magnifyingglass")
+                    } else if model.source == .trash {
+                        Label("Trash Is Empty", systemImage: "trash")
                     } else {
                         Label("No Assets", systemImage: "photo.on.rectangle")
                     }
@@ -305,10 +355,10 @@ struct GalleryView: View {
                     index: index,
                     canCopy: operationsIdle && !actionPending,
                     canDownload: operationsIdle && !actionPending,
-                    showDelete: deletionBatch.allowDeletions,
+                    showDelete: deletionBatch.allowDeletions && model.source != .trash,
                     canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
                     deletePermissionMissing: deletionBatch.permission == .missing,
-                    canUpdate: canUpdateAssets,
+                    canUpdate: canUpdateAssets && model.source != .trash,
                     updatePermissionMissing: model.canUpdateAssets == false,
                     onNavigate: { selectedIndex = $0 },
                     onCopy: { startCopy(assets: [$0]) },
@@ -605,7 +655,49 @@ struct GalleryView: View {
     /// Separate action surface for selection-wide actions. Keep this panel
     /// independent so additional actions can be added without crowding the
     /// selection status.
+    @ViewBuilder
     private var selectionActions: some View {
+        if model.source == .trash {
+            trashSelectionActions
+        } else {
+            libraryActions
+        }
+    }
+
+    private var trashSelectionActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                apply(.restore, to: model.selectedAssets)
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canManageTrash)
+            .accessibilityLabel("Restore selected Assets")
+            .help("Restore selected Assets")
+            Button {
+                permanentDeletion = model.selectedAssets
+            } label: {
+                Image(systemName: "trash.slash")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canManageTrash)
+            .accessibilityLabel("Delete selected Assets permanently")
+            .help("Delete selected Assets permanently")
+        }
+        .confirmationDialog("Delete permanently?", isPresented: Binding(
+            get: { permanentDeletion != nil }, set: { if !$0 { permanentDeletion = nil } })) {
+            Button("Delete Permanently", role: .destructive) {
+                if let assets = permanentDeletion { apply(.deletePermanently, to: assets) }
+                permanentDeletion = nil
+            }
+        } message: {
+            let count = permanentDeletion?.count ?? 0
+            Text("\(count) \(count == 1 ? "Asset is" : "Assets are") deleted for good. This can't be undone.")
+        }
+    }
+
+    private var libraryActions: some View {
         let selected = model.selectedAssets
         let allFavorite = !selected.isEmpty && selected.allSatisfy { $0.isFavorite == true }
         let unarchive = model.source == .archive
@@ -680,7 +772,11 @@ struct GalleryView: View {
     /// Immich refuses it. When the shown Asset leaves the list (archived from the
     /// timeline, say), the viewer moves on to the next one, as on the web.
     private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
-        guard canUpdateAssets, !assets.isEmpty else { return }
+        switch change {
+        case .restore, .deletePermanently: guard canManageTrash else { return }
+        case .favorite, .archive: guard canUpdateAssets else { return }
+        }
+        guard !assets.isEmpty else { return }
         let ids = assets.map(\.id)
         let changed = Set(ids)
         var successor: String?

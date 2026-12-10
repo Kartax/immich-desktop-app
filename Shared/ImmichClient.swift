@@ -335,6 +335,45 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// Assets in the trash, most recently taken first.
+    func trashPage(page: Int, size: Int) async throws -> AssetPage {
+        try await searchPage([
+            "withExif": true,
+            "trashedAfter": "1970-01-01T00:00:00.000Z",
+        ], page: page, size: size, withDeleted: true)
+    }
+
+    func restoreFromTrash(ids: [String]) async throws {
+        try await send("trash/restore/assets", method: "POST", body: ["ids": ids])
+    }
+
+    func restoreAllFromTrash() async throws {
+        try await send("trash/restore", method: "POST", body: nil)
+    }
+
+    func emptyTrash() async throws {
+        try await send("trash/empty", method: "POST", body: nil)
+    }
+
+    /// Skips the trash: the Assets are gone for good.
+    func deletePermanently(ids: [String]) async throws {
+        try await send("assets", method: "DELETE", body: ["ids": ids, "force": true])
+    }
+
+    /// A JSON request whose only result is its 2xx status.
+    func send(_ path: String, method: String, body: [String: Any]?) async throws {
+        var req = request(path)
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
     func archivePage(page: Int, size: Int) async throws -> AssetPage {
         return try await searchPage([
             "withExif": true,
@@ -453,7 +492,8 @@ struct ImmichClient {
     private func searchPage(_ baseBody: [String: Any],
                             page: Int, size: Int,
                             path: String = "search/metadata",
-                            ordered: Bool = true) async throws -> AssetPage {
+                            ordered: Bool = true,
+                            withDeleted: Bool = false) async throws -> AssetPage {
         guard page >= 1, (1...1000).contains(size) else {
             throw URLError(.badURL)
         }
@@ -465,7 +505,7 @@ struct ImmichClient {
         if ordered { body["order"] = "desc" }
         body["size"] = size
         body["page"] = page
-        body["withDeleted"] = false
+        body["withDeleted"] = withDeleted
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let startedAt = Date()
