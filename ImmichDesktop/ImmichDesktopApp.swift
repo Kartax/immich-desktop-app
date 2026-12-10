@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let copyBatch = CopyBatch()
     private let deletionBatch = DeletionBatch()
     private let uploadBatch = UploadBatch()
+    private lazy var watchedFolders = WatchedFolderBackup(uploadBatch: uploadBatch)
     private var uploadStatusMenuItem: NSMenuItem?
     private var domainActivationTask: Task<Void, Never>?
     private var terminationInProgress = false
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         trackDeletionState()
         trackUploadState()
         trackUploadCompletions()
+        if AppConfig.isConfigured { watchedFolders.start() }
     }
 
     /// Keep the app alive when the settings window is closed (it's a menu bar app).
@@ -330,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
 
         terminationInProgress = true
+        watchedFolders.stop()
         Task { @MainActor in
             await uploadBatch.waitForCompletion()
             await deletionBatch.waitForCompletion()
@@ -351,7 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if settingsWindow == nil {
-            let content = ContentView(deletionBatch: deletionBatch,
+            let content = ContentView(deletionBatch: deletionBatch, watchedFolders: watchedFolders,
                                       onClose: { [weak self] in self?.settingsWindow?.close() })
                 .frame(width: 500, height: 780)
             let window = NSWindow(contentViewController: NSHostingController(rootView: content))
