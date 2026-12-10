@@ -93,6 +93,15 @@ Gallery uploads continue when its window closes, with progress, cancellation, an
 per-file failures available from the menu-bar app. Retry failed files explicitly;
 temporary transfer failures are retried automatically. Cancellation can leave an
 in-flight request completed on the server and never deletes completed uploads.
+
+### Share menu
+
+Choose **Add to Immich** in the Share menu of Finder, Photos, Safari, Preview and
+other apps to send selected photos and videos to your library, optionally into an
+existing album. It uses the server URL and API key saved in Immich Desktop (open the
+app once to set them up), the same upload rules as above, and reports uploaded,
+already-in-library and failed files when done. If the entry is missing, enable it in
+System Settings > Privacy & Security > Extensions > Sharing.
 Successful gallery upload results disappear after two seconds; failures and cancelled
 uploads remain available for review. Visible gallery tiles retry thumbnails while
 Immich processes newly uploaded originals, without needing to reopen the gallery.

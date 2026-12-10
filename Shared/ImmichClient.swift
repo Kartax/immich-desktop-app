@@ -84,6 +84,20 @@ struct ImmichClient {
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
+    /// Adds existing Assets to an album; members already present are reported per id
+    /// by the server and are not an error.
+    func addAssets(_ ids: [String], toAlbum albumId: String) async throws {
+        var req = request("albums/\(albumId)/assets")
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["ids": ids])
+        let (_, response) = try await URLSession.shared.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(code) else {
+            throw AssetUploadError.rejected(code, "Check the API key's albumAsset.create permission.")
+        }
+    }
+
     /// Album metadata only. Since Immich v3 the album response no longer contains
     /// the asset list — fetch assets via `assets(inAlbum:)` instead.
     func album(id: String) async throws -> ImmichAlbum {

@@ -42,6 +42,8 @@ targets:
     dependencies:
       - target: FileProviderExt
         embed: true
+      - target: ShareExt
+        embed: true
 
   FileProviderExt:
     type: app-extension
@@ -56,6 +58,18 @@ targets:
         CODE_SIGN_ENTITLEMENTS: FileProviderExt/FileProviderExt.entitlements
         GENERATE_INFOPLIST_FILE: NO
 
+  ShareExt:
+    type: app-extension
+    platform: macOS
+    sources:
+      - ShareExt
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.kartax.ImmichDesktop.ShareExt
+        INFOPLIST_FILE: ShareExt/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShareExt/ShareExt.entitlements
+        GENERATE_INFOPLIST_FILE: NO
 
   DownloadBatchTests:
     type: bundle.unit-test
