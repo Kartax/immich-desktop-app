@@ -10,6 +10,18 @@ final class ThumbnailLoader {
     private var inFlight: [String: Task<NSImage, Error>] = [:]
     private var generations: [String: Int] = [:]
 
+    /// Shared by every gallery window, so thumbnails survive closing the window and
+    /// relaunching the app. The server's Cache-Control and ETag decide when a stored
+    /// thumbnail is revalidated; decoded images stay in the per-window `cache`.
+    private static let diskSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Thumbnails", isDirectory: true)
+        configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 1_000_000_000,
+                                          directory: directory)
+        return URLSession(configuration: configuration)
+    }()
+
     init() {
         client = ImmichClient()
         // Bounds decoded-image memory; evicted entries are simply refetched.
@@ -24,6 +36,10 @@ final class ThumbnailLoader {
                 generations[key as String, default: 0] += 1
                 inFlight.removeValue(forKey: key as String)?.cancel()
                 cache.removeObject(forKey: key)
+                if let client {
+                    Self.diskSession.configuration.urlCache?
+                        .removeCachedResponse(for: client.thumbnailRequest(id: id, size: size))
+                }
             }
         }
     }
@@ -44,7 +60,7 @@ final class ThumbnailLoader {
                     inFlight[key as String] = nil
                 }
             }
-            let data = try await client.thumbnail(id: id, size: size)
+            let data = try await client.thumbnail(id: id, size: size, session: Self.diskSession)
             try Task.checkCancellation()
             guard generations[key as String, default: 0] == generation else {
                 throw CancellationError()
