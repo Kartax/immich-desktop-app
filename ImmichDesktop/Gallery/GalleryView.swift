@@ -30,6 +30,7 @@ struct GalleryView: View {
     @State private var section: GallerySection? = .photos
     @State private var collection: GalleryCollection?
     @State private var searchText = ""
+    @State private var updateError: String?
     /// The submitted query while search results are listed.
     @State private var searchQuery: String?
 
@@ -133,6 +134,12 @@ struct GalleryView: View {
         }
         .onChange(of: downloadBatch.result) { _, _ in
             restoreRetryableSelection()
+        }
+        .alert("Couldn't Update Assets", isPresented: Binding(
+            get: { updateError != nil }, set: { if !$0 { updateError = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(updateError ?? "")
         }
         .onChange(of: section) { _, newSection in
             selectedIndex = nil
@@ -294,10 +301,13 @@ struct GalleryView: View {
                     showDelete: deletionBatch.allowDeletions,
                     canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
                     deletePermissionMissing: deletionBatch.permission == .missing,
+                    canUpdate: canUpdateAssets,
+                    updatePermissionMissing: model.canUpdateAssets == false,
                     onNavigate: { selectedIndex = $0 },
                     onCopy: { startCopy(assets: [$0]) },
                     onDownload: { chooseDestinationAndStart(assets: [$0]) },
                     onDelete: { confirmDeletion(assets: [$0]) },
+                    onChange: { apply($0, to: [$1]) },
                     onClose: { selectedIndex = nil }
                 )
             }
@@ -509,7 +519,31 @@ struct GalleryView: View {
     /// independent so additional actions can be added without crowding the
     /// selection status.
     private var selectionActions: some View {
-        HStack(spacing: 8) {
+        let selected = model.selectedAssets
+        let allFavorite = !selected.isEmpty && selected.allSatisfy { $0.isFavorite == true }
+        let unarchive = model.source == .archive
+        let updateHelpSuffix = model.canUpdateAssets == false
+            ? " (needs the API key's asset.update permission)" : ""
+        return HStack(spacing: 8) {
+            Button {
+                apply(.favorite(!allFavorite), to: selected)
+            } label: {
+                Image(systemName: allFavorite ? "heart.slash" : "heart")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdateAssets)
+            .accessibilityLabel(allFavorite ? "Unfavorite selected Assets" : "Favorite selected Assets")
+            .help((allFavorite ? "Remove selected Assets from Favorites" : "Add selected Assets to Favorites")
+                  + updateHelpSuffix)
+            Button {
+                apply(.archive(!unarchive), to: selected)
+            } label: {
+                Image(systemName: unarchive ? "archivebox.fill" : "archivebox")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdateAssets)
+            .accessibilityLabel(unarchive ? "Unarchive selected Assets" : "Archive selected Assets")
+            .help((unarchive ? "Unarchive selected Assets" : "Archive selected Assets") + updateHelpSuffix)
             Button {
                 startCopy(assets: model.selectedAssets)
             } label: {
@@ -549,6 +583,39 @@ struct GalleryView: View {
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
         .fixedSize()
+    }
+
+    private var canUpdateAssets: Bool {
+        model.canUpdateAssets != false && !operationRunning && !actionPending
+    }
+
+    /// Favorite or archive Assets. The change shows at once and rolls back if
+    /// Immich refuses it. When the shown Asset leaves the list (archived from the
+    /// timeline, say), the viewer moves on to the next one, as on the web.
+    private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
+        guard canUpdateAssets, !assets.isEmpty else { return }
+        let ids = assets.map(\.id)
+        let changed = Set(ids)
+        var successor: String?
+        if let current = selectedAssetID, changed.contains(current),
+           GalleryViewModel.removes(change, from: model.source),
+           let index = model.assets.firstIndex(where: { $0.id == current }) {
+            successor = (model.assets[(index + 1)...].first { !changed.contains($0.id) }
+                ?? model.assets[..<index].last { !changed.contains($0.id) })?.id
+        }
+        // Grid actions act on the selection and end it, as on the web.
+        let fromGrid = selectedAssetID == nil
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await model.apply(change, to: ids)
+                if let successor { selectedAssetID = successor }
+                if fromGrid { model.clearSelection() }
+            } catch {
+                updateError = error.localizedDescription
+            }
+        }
     }
 
     private var selectionText: String {

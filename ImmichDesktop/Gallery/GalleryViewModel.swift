@@ -51,7 +51,16 @@ final class GalleryViewModel {
         let months: [MonthEntry]
     }
 
+    /// A favorite or archive change, applied to loaded Assets and sent to Immich.
+    enum AssetChange {
+        case favorite(Bool)
+        case archive(Bool)
+    }
+
     private(set) var phase: Phase = .loading
+    /// Whether the API key may change favorites and archive (`asset.update`);
+    /// nil when the server cannot say, in which case the actions stay enabled.
+    private(set) var canUpdateAssets: Bool?
     private(set) var source: Source = .timeline
     /// Flat, newest-first list of everything loaded so far (drives detail prev/next).
     private(set) var assets: [ImmichAsset] = []
@@ -132,6 +141,70 @@ final class GalleryViewModel {
         }
     }
 
+    /// Applies `change` to the loaded Assets at once, then sends it to Immich.
+    /// On failure the previous values come back and the error is rethrown. On
+    /// success, Assets that no longer belong in this list (archived out of the
+    /// timeline, unfavorited out of Favorites, …) leave it.
+    func apply(_ change: AssetChange, to ids: [String]) async throws {
+        guard let client, !ids.isEmpty else { return }
+        let previous = ids.compactMap { id in indexById[id].map { assets[$0] } }
+        setLocally(change, for: ids)
+        do {
+            switch change {
+            case .favorite(let value):
+                try await client.updateAssets(ids: ids, isFavorite: value)
+            case .archive(let value):
+                try await client.updateAssets(ids: ids, visibility: value ? "archive" : "timeline")
+            }
+        } catch {
+            restoreLocally(previous)
+            throw error
+        }
+        if Self.removes(change, from: source) {
+            removeConfirmedAssets(ids.filter { indexById[$0] != nil })
+        }
+    }
+
+    /// Whether Assets with `change` applied drop out of a list of `source`.
+    /// Album lists include archived Assets, so they keep them.
+    static func removes(_ change: AssetChange, from source: Source) -> Bool {
+        switch (change, source) {
+        case (.archive(let archived), .archive): return !archived
+        case (.archive(let archived), .timeline), (.archive(let archived), .favorites),
+             (.archive(let archived), .person), (.archive(let archived), .city),
+             (.archive(let archived), .search):
+            return archived
+        case (.favorite(let favorite), .favorites): return !favorite
+        default: return false
+        }
+    }
+
+    private func setLocally(_ change: AssetChange, for ids: [String]) {
+        for id in ids {
+            guard let i = indexById[id] else { continue }
+            switch change {
+            case .favorite(let value): assets[i].isFavorite = value
+            case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
+            }
+        }
+        regroup()
+    }
+
+    private func restoreLocally(_ previous: [ImmichAsset]) {
+        for asset in previous {
+            guard let i = indexById[asset.id] else { continue }
+            assets[i].isFavorite = asset.isFavorite
+            assets[i].visibility = asset.visibility
+        }
+        regroup()
+    }
+
+    /// The month/day groups hold copies of the Assets; rebuild them after edits.
+    private func regroup() {
+        grouping = TimelineGrouping()
+        for asset in assets { grouping.append(asset) }
+    }
+
     /// Merge exact completion metadata into the loaded date window, without
     /// fetching timeline pages or moving navigation. Offset repair stays lazy.
     func mergeUploadedAssets(_ uploaded: [ImmichAsset] = []) async {
@@ -195,10 +268,13 @@ final class GalleryViewModel {
         // The buckets feed only the jump menu — fetched alongside page 1, and a
         // failure just leaves the menu empty instead of failing the gallery.
         async let buckets = client.monthBuckets()
+        async let updatePermission = client.keyHasPermission("asset.update")
         await loadFirstPage(forGeneration: loadGeneration)
         let groups = Self.groupBuckets((try? await buckets) ?? [])
+        let canUpdate = await updatePermission
         guard loadGeneration == generation else { return }
         yearGroups = groups
+        canUpdateAssets = canUpdate
         await mergeUploadedAssets()
     }
 
