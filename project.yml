@@ -44,6 +44,11 @@ targets:
         embed: true
       - target: ShareExt
         embed: true
+      - target: ImmichMCP
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
 
   FileProviderExt:
     type: app-extension
@@ -71,11 +76,30 @@ targets:
         CODE_SIGN_ENTITLEMENTS: ShareExt/ShareExt.entitlements
         GENERATE_INFOPLIST_FILE: NO
 
+  # MCP server for AI tools. Lives in Contents/MacOS so clients can launch it by path;
+  # not sandboxed (a sandboxed tool cannot be started by another app), reads the
+  # app's settings through the App Group entitlement.
+  ImmichMCP:
+    type: tool
+    platform: macOS
+    sources:
+      - ImmichMCP
+      - Shared
+    settings:
+      base:
+        PRODUCT_NAME: immich-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: org.kartax.ImmichDesktop.MCP
+        CODE_SIGN_ENTITLEMENTS: ImmichMCP/ImmichMCP.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        SKIP_INSTALL: YES
+
   DownloadBatchTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - Tests
+      - ImmichMCP/MCPServer.swift
     dependencies:
       - target: ImmichDesktop
     settings:

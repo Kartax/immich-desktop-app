@@ -277,6 +277,31 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+## AI tools (MCP)
+
+The app bundles an MCP server, `immich-mcp`, so Claude and other AI tools can work with
+the library. It uses the server and API key saved in Settings; the key is never shown to
+the AI tool. Settings › AI Tools (MCP) copies a ready command:
+
+```sh
+claude mcp add immich -- "/Applications/ImmichDesktop.app/Contents/MacOS/immich-mcp"
+```
+
+or a `claude_desktop_config.json` entry for Claude Desktop. Any MCP client that can start
+a stdio server works the same way.
+
+- Read tools, always available: `search_photos` (CLIP smart search and filters for people,
+  album, place, dates, type, favorites, archive), `get_photo_details`, `view_photos`
+  (downscaled previews the model can see), `list_albums`, `list_people`, `list_places`,
+  `memories`, `library_overview`, and `export_originals` (downloads originals to a folder,
+  `~/Downloads/Immich Export` by default).
+- Write tools, only with **Let AI tools change my library** turned on: `set_favorite`,
+  `set_archived`, `create_album`, `add_to_album`, `remove_from_album`, `update_photo`
+  (description, capture date, location) and `upload_files`. Nothing can delete.
+
+The server is not sandboxed (a sandboxed tool cannot be started by another app) and reads
+the app's settings through the App Group entitlement.
+
 ## Project layout
 
 | Path | Purpose |
@@ -284,6 +309,7 @@ and this is not secure erasure of local caches.
 | `ImmichDesktop/` | Container app (menu bar): settings, File Provider domain lifecycle, built-in gallery window |
 | `FileProviderExt/` | File Provider extension (`NSFileProviderReplicatedExtension` + `NSFileProviderThumbnailing`) |
 | `Shared/` | Immich API client, models, shared config |
+| `ImmichMCP/` | Bundled MCP server (`immich-mcp`) for AI tools |
 | `project.yml` | XcodeGen project definition |
 
 Config is shared between the app and the extension via a JSON file in the App Group

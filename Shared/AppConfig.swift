@@ -24,6 +24,7 @@ enum AppConfig {
         var apiKey: String?
         var configurationVersion: Int?
         var allowDeletions: Bool? // nil → false, including upgrades.
+        var allowAIChanges: Bool? // nil → false: AI tools may read the library but not change it.
         var showTimeline: Bool?   // nil → true (default on, so old config files show all views)
         var showPersons: Bool?
         var showPlaces: Bool?
@@ -78,6 +79,13 @@ enum AppConfig {
     static var allowDeletions: Bool {
         get { load().allowDeletions ?? false }
         set { var s = load(); s.allowDeletions = newValue; store(s) }
+    }
+
+    /// Lets MCP clients (Claude and other AI tools) change the library: favorites,
+    /// archive, albums, descriptions, dates, locations and uploads. Never deletion.
+    static var allowAIChanges: Bool {
+        get { load().allowAIChanges ?? false }
+        set { var s = load(); s.allowAIChanges = newValue; store(s) }
     }
 
     static var showTimeline: Bool {
