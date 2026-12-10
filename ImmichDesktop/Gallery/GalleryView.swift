@@ -53,7 +53,14 @@ struct GalleryView: View {
             detail
                 .navigationTitle(collection?.title ?? section?.title ?? "Immich Desktop")
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) { rowHeightSlider }
+                    // A plain slider, without the glass capsule macOS 26 puts
+                    // around toolbar items.
+                    if #available(macOS 26, *) {
+                        ToolbarItem(placement: .primaryAction) { rowHeightSlider }
+                            .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .primaryAction) { rowHeightSlider }
+                    }
                 }
         }
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
@@ -353,11 +360,11 @@ struct GalleryView: View {
 
     private var rowHeightSlider: some View {
         HStack(spacing: 6) {
-            Image(systemName: "photo").imageScale(.small)
+            Image(systemName: "photo").font(.system(size: 9))
             Slider(value: $rowHeight, in: Self.rowHeightRange)
-                .frame(width: 110)
-                .controlSize(.small)
-            Image(systemName: "photo").imageScale(.large)
+                .frame(width: 90)
+                .controlSize(.mini)
+            Image(systemName: "photo").font(.system(size: 13))
         }
         .foregroundStyle(.secondary)
         .help("Thumbnail size")
