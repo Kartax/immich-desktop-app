@@ -19,11 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var galleryWindow: NSWindow?
+    private var importWindow: NSWindow?
     private let downloadBatch = DownloadBatch()
     private let copyBatch = CopyBatch()
     private let deletionBatch = DeletionBatch()
     private let uploadBatch = UploadBatch()
     private lazy var watchedFolders = WatchedFolderBackup(uploadBatch: uploadBatch)
+    private lazy var deviceImport = DeviceImportModel(uploadBatch: uploadBatch)
     private var uploadStatusMenuItem: NSMenuItem?
     private var domainActivationTask: Task<Void, Never>?
     private var terminationInProgress = false
@@ -213,6 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         finder.target = self
         finder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Open Finder")
         finder.isEnabled = AppConfig.isConfigured
+        menu.addItem(withTitle: "Import from Device…", action: #selector(AppDelegate.openImport), keyEquivalent: "")
+            .target = self
         menu.addItem(withTitle: "Open Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
@@ -278,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func openGallery() { showGallery() }
+    @objc private func openImport() { showImport() }
 
     @objc private func openFinder() {
         let activationTask = domainActivationTask
@@ -333,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         terminationInProgress = true
         watchedFolders.stop()
+        deviceImport.prepareForTermination()
         Task { @MainActor in
             await uploadBatch.waitForCompletion()
             await deletionBatch.waitForCompletion()
@@ -366,6 +372,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Import window (AppKit-hosted SwiftUI)
+
+    @MainActor private func showImport() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if importWindow == nil {
+            let view = DeviceImportView(model: deviceImport,
+                                        canStartOperation: { [weak self] in
+                                            self?.terminationInProgress == false
+                                        })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Import from Device"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 900, height: 620))
+            window.contentMinSize = NSSize(width: 720, height: 460)
+            // As with the gallery: keep the NSWindow, drop its SwiftUI hierarchy on close.
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.setFrameAutosaveName("ImportWindow")
+            window.delegate = self
+            importWindow = window
+            deviceImport.windowOpened()
+        }
+        importWindow?.makeKeyAndOrderFront(nil)
     }
 
     // MARK: - Gallery window (AppKit-hosted SwiftUI)
@@ -404,6 +436,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if window === importWindow {
+            window.contentViewController = nil
+            importWindow = nil
+            deviceImport.windowClosed()
+        }
         if window === galleryWindow {
             // Drop the SwiftUI hierarchy before releasing the window. The
             // app-owned operation batches remain alive independently of the gallery.
@@ -412,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         // While a window is open the app shows a Dock icon and main menu, so it can
         // be switched to like any other app; with none left it is menu-bar only again.
-        let windowRemains = [settingsWindow, galleryWindow].contains { other in
+        let windowRemains = [settingsWindow, galleryWindow, importWindow].contains { other in
             guard let other, other !== window else { return false }
             return other.isVisible || other.isMiniaturized
         }
@@ -453,6 +490,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item("Quit Immich Desktop", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("File", [
+            item("Import from Device…", #selector(AppDelegate.openImport), "i"),
+            .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
         // Without an Edit menu, text fields get no Cut/Copy/Paste key equivalents.

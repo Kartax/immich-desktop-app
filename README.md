@@ -120,6 +120,21 @@ large videos therefore require additional free local disk space during upload.
 Stop or wait for unfinished gallery and Finder transfers before changing the server,
 API key, grouping hierarchy, or removing the Finder domain.
 
+### Importing from an iPhone, camera or SD card
+
+**Import from Device…** (menu-bar menu, or File ⌘I) lists connected iPhones, iPads,
+cameras and SD cards through macOS ImageCapture, like the Import tab of Apple Photos.
+Pick a device, select photos and videos (**Select All**, **Select New**, or click
+thumbnails), then **Import**. Originals are copied to a temporary folder in small
+batches, uploaded with the normal upload batch (the server skips duplicates), and the
+temporary copies are removed after each batch. Unlock an iPhone and tap **Trust** first.
+
+Imported files are remembered on this Mac (device + file name + size + date) so
+**Hide already imported** and **Select New** keep working across launches. **Delete
+from device after import** is off by default, asks for confirmation, and only deletes
+files whose upload succeeded. The app asks for USB and camera sandbox access
+(`com.apple.security.device.usb`, `com.apple.security.device.camera`) for this.
+
 ### Copying Assets from the gallery
 
 Copy prepares all requested originals before replacing the clipboard. Progress and
