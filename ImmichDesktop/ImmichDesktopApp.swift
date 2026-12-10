@@ -391,6 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             // the last visible window cannot terminate this menu-bar app.
             window.isReleasedWhenClosed = false
             window.center()
+            // Reopen where the user last left it; the centered default applies once.
+            window.setFrameAutosaveName("GalleryWindow")
             window.delegate = self
             galleryWindow = window
         }
