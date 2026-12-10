@@ -15,6 +15,7 @@ final class GalleryViewModel {
         case timeline
         case favorites
         case archive
+        case trash
         case album(id: String)
         case person(id: String)
         case city(city: String, country: String)
@@ -55,6 +56,10 @@ final class GalleryViewModel {
     enum AssetChange {
         case favorite(Bool)
         case archive(Bool)
+        /// Trash only: back to where the Assets were before deletion.
+        case restore
+        /// Trash only: deleted for good.
+        case deletePermanently
     }
 
     private(set) var phase: Phase = .loading
@@ -155,6 +160,10 @@ final class GalleryViewModel {
                 try await client.updateAssets(ids: ids, isFavorite: value)
             case .archive(let value):
                 try await client.updateAssets(ids: ids, visibility: value ? "archive" : "timeline")
+            case .restore:
+                try await client.restoreFromTrash(ids: ids)
+            case .deletePermanently:
+                try await client.deletePermanently(ids: ids)
             }
         } catch {
             restoreLocally(previous)
@@ -175,6 +184,7 @@ final class GalleryViewModel {
              (.archive(let archived), .search):
             return archived
         case (.favorite(let favorite), .favorites): return !favorite
+        case (.restore, .trash), (.deletePermanently, .trash): return true
         default: return false
         }
     }
@@ -185,6 +195,7 @@ final class GalleryViewModel {
             switch change {
             case .favorite(let value): assets[i].isFavorite = value
             case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
+            case .restore, .deletePermanently: break
             }
         }
         regroup()
@@ -417,6 +428,8 @@ final class GalleryViewModel {
             result = try await client.favoritesPage(page: page, size: pageSize)
         case .archive:
             result = try await client.archivePage(page: page, size: pageSize)
+        case .trash:
+            result = try await client.trashPage(page: page, size: pageSize)
         case .album(let id):
             result = try await client.assets(inAlbum: id, page: page, size: pageSize)
         case .person(let id):
