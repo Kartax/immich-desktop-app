@@ -35,3 +35,7 @@ _Avoid_: Import, sync
 **Upload batch**:
 A group of Asset uploads that continues when the gallery window closes, with progress and failures accessible from the menu-bar app. Files succeed or fail independently; temporary connection failures are retried automatically, while rejected files and permission failures require explicit action.
 _Avoid_: Import job, upload session
+
+**Device import**:
+Reading photos and videos from a connected iPhone, camera or SD card and handing the originals to an Upload batch. Already-imported files are remembered locally per device; deletion from the device happens only after the user opts in and only for files whose upload succeeded.
+_Avoid_: Sync, backup

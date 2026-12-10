@@ -22,6 +22,8 @@
     <string>AppIcon</string>
     <key>NSHumanReadableCopyright</key>
     <string></string>
+    <key>NSCameraUsageDescription</key>
+    <string>Immich Desktop reads photos and videos from connected iPhones, cameras and SD cards so you can import them into your Immich library.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
