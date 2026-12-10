@@ -15,6 +15,8 @@ struct GalleryView: View {
     @State private var loader = ThumbnailLoader()
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
+    @State private var gridWidth: CGFloat = 0
+    @AppStorage("galleryRowHeight") private var rowHeight = 235.0
     @State private var uploadRevision = ""
     private var selectedIndex: Int? {
         get { selectedAssetID.flatMap { id in model.assets.firstIndex { $0.id == id } } }
@@ -50,6 +52,9 @@ struct GalleryView: View {
         } detail: {
             detail
                 .navigationTitle(collection?.title ?? section?.title ?? "Immich Desktop")
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { rowHeightSlider }
+                }
         }
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
@@ -241,44 +246,44 @@ struct GalleryView: View {
         }
     }
 
+    private static let tileSpacing: CGFloat = 2
+    private static let gridPadding: CGFloat = 4
+    private static let rowHeightRange: ClosedRange<Double> = 120...400
+
+    private var showsScrubber: Bool {
+        model.source == .timeline && !model.yearGroups.isEmpty
+    }
+
     private var grid: some View {
-        ScrollView {
+        let rowWidth = gridWidth - 2 * Self.gridPadding
+            - (showsScrubber ? TimelineScrubber.width : 0)
+        return ScrollView {
             VStack(spacing: 0) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 2)],
-                          spacing: 2,
-                          pinnedViews: [.sectionHeaders]) {
-                    ForEach(model.sections) { section in
+                LazyVStack(alignment: .leading, spacing: Self.tileSpacing,
+                           pinnedViews: [.sectionHeaders]) {
+                    ForEach(model.sections) { month in
                         Section {
-                            ForEach(section.assets) { asset in
-                                GalleryCell(
-                                    asset: asset,
-                                    loader: loader,
-                                    isSelected: model.isSelected(asset.id),
-                                    selectionDisabled: operationRunning || actionPending,
-                                    onToggleSelection: { withShift in
-                                        guard !operationRunning, !actionPending else { return }
-                                        model.toggleSelection(of: asset.id, withShift: withShift)
-                                    },
-                                    onOpen: {
-                                        selectedIndex = model.index(of: asset)
-                                    }
-                                )
-                                .contextMenu {
-                                    Button {
-                                        startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
-                                    } label: {
-                                        Label("Copy", systemImage: "doc.on.doc")
-                                    }
-                                    .disabled(!operationsIdle || actionPending)
+                            ForEach(month.days) { day in
+                                if !day.title.isEmpty {
+                                    dayHeader(day.title)
                                 }
-                                .onAppear { model.loadMoreIfNeeded(after: asset) }
+                                ForEach(rows(for: day, width: rowWidth)) { row in
+                                    HStack(spacing: Self.tileSpacing) {
+                                        ForEach(row.tiles, id: \.asset.id) { tile in
+                                            cell(for: tile.asset)
+                                                .frame(width: tile.width, height: row.height)
+                                        }
+                                    }
+                                    .padding(.horizontal, Self.gridPadding)
+                                }
                             }
                         } header: {
-                            sectionHeader(section.title)
+                            sectionHeader(month.title)
                         }
                     }
                 }
                 .scrollTargetLayout()
+                .padding(.trailing, showsScrubber ? TimelineScrubber.width : 0)
                 if model.isLoadingMore {
                     ProgressView()
                         .controlSize(.small)
@@ -287,6 +292,76 @@ struct GalleryView: View {
             }
         }
         .scrollPosition(id: $scrollPosition)
+        // The scrubber takes the scroller's place on the right edge, as on the web.
+        .scrollIndicators(showsScrubber ? .hidden : .automatic)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+        .overlay(alignment: .trailing) {
+            if showsScrubber {
+                TimelineScrubber(years: model.yearGroups,
+                                 currentMonth: (scrollPosition ?? model.assets.first?.id).flatMap(model.monthKey(ofAssetID:)),
+                                 onSelect: { jump(toMonth: $0) })
+                    .padding(.vertical, 8)
+            }
+        }
+    }
+
+    private func cell(for asset: ImmichAsset) -> some View {
+        GalleryCell(
+            asset: asset,
+            loader: loader,
+            isSelected: model.isSelected(asset.id),
+            selectionDisabled: operationRunning || actionPending,
+            onToggleSelection: { withShift in
+                guard !operationRunning, !actionPending else { return }
+                model.toggleSelection(of: asset.id, withShift: withShift)
+            },
+            onOpen: {
+                selectedIndex = model.index(of: asset)
+            }
+        )
+        .contextMenu {
+            Button {
+                startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            .disabled(!operationsIdle || actionPending)
+        }
+        .onAppear { model.loadMoreIfNeeded(after: asset) }
+    }
+
+    private struct GridRow: Identifiable {
+        struct Tile { let asset: ImmichAsset; let width: CGFloat }
+        let id: String
+        let height: CGFloat
+        let tiles: [Tile]
+    }
+
+    private func rows(for day: TimelineDay, width: CGFloat) -> [GridRow] {
+        guard width > 0 else { return [] }
+        let layout = JustifiedLayout.rows(
+            aspectRatios: day.assets.map(\.displayAspectRatio),
+            width: Double(width), targetHeight: rowHeight, spacing: Double(Self.tileSpacing))
+        return layout.map { row in
+            let assets = day.assets[row.range]
+            return GridRow(
+                id: assets.first!.id,
+                height: CGFloat(row.height),
+                tiles: zip(assets, row.widths).map { GridRow.Tile(asset: $0, width: CGFloat($1)) })
+        }
+    }
+
+    private var rowHeightSlider: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "photo").imageScale(.small)
+            Slider(value: $rowHeight, in: Self.rowHeightRange)
+                .frame(width: 110)
+                .controlSize(.small)
+            Image(systemName: "photo").imageScale(.large)
+        }
+        .foregroundStyle(.secondary)
+        .help("Thumbnail size")
+        .accessibilityLabel("Thumbnail size")
     }
 
     private var galleryControls: some View {
@@ -296,9 +371,6 @@ struct GalleryView: View {
             }
             if model.selectionCount > 0 && !operationRunning {
                 selectionActions
-            }
-            if case .loaded = model.phase, model.source == .timeline, !model.yearGroups.isEmpty {
-                jumpMenu
             }
         }
         .padding(12)
@@ -418,34 +490,6 @@ struct GalleryView: View {
 
     private var operationsIdle: Bool {
         canStartOperation() && !copyBatch.isRunning && downloadBatch.phase == .idle && deletionBatch.phase == .idle && !uploadBatch.isRunning
-    }
-
-    /// Year → month menu that re-anchors the timeline (no intervening pages are
-    /// loaded; jumping resets the list, so the scroll position starts fresh).
-    private var jumpMenu: some View {
-        Menu {
-            Button("Latest") { jump(toMonth: nil) }
-            ForEach(model.yearGroups) { year in
-                Menu(year.id) {
-                    ForEach(year.months) { month in
-                        Button("\(month.title) (\(month.count))") {
-                            jump(toMonth: month.id)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Jump to", systemImage: "calendar")
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.55), in: Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(operationRunning || actionPending)
     }
 
     @ViewBuilder
@@ -830,6 +874,15 @@ struct GalleryView: View {
         }
     }
 
+    private func dayHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+    }
+
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(.headline)
@@ -840,7 +893,7 @@ struct GalleryView: View {
     }
 }
 
-/// One square grid tile: async thumbnail, video badge, detail tap target, and a
+/// One grid tile, sized by its justified row: async thumbnail, video badge, detail tap target, and a
 /// hover-revealed Asset selection control.
 private struct GalleryCell: View {
     let asset: ImmichAsset
@@ -880,7 +933,6 @@ private struct GalleryCell: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image {
                     Image(nsImage: image)

@@ -33,12 +33,6 @@ final class GalleryViewModel {
         }
     }
 
-    struct Section: Identifiable {
-        let id: String       // month key "2025-06", or "unknown"
-        let title: String    // "June 2025" / "Unknown Date"
-        var assets: [ImmichAsset]
-    }
-
     struct MonthEntry: Identifiable {
         let id: String       // month key "2025-06"
         let title: String    // "June"
@@ -54,8 +48,9 @@ final class GalleryViewModel {
     private(set) var source: Source = .timeline
     /// Flat, newest-first list of everything loaded so far (drives detail prev/next).
     private(set) var assets: [ImmichAsset] = []
-    /// The same assets grouped by month for the grid's section headers.
-    private(set) var sections: [Section] = []
+    /// The same assets grouped by month and day for the grid's headers.
+    private var grouping = TimelineGrouping()
+    var sections: [TimelineMonth] { grouping.months }
     private(set) var isLoadingMore = false
     /// All months with photo counts (one cheap buckets call), for the jump menu.
     private(set) var yearGroups: [YearGroup] = []
@@ -80,7 +75,6 @@ final class GalleryViewModel {
     /// is near the end of the loaded data and the next page should be fetched.
     private var triggerIds = Set<String>()
     private var indexById: [String: Int] = [:]
-    private var sectionIndexByKey: [String: Int] = [:]
     private var client: ImmichClient?
     private var consumedUploadIDs = Set<String>()
     /// Bumped on every reset so in-flight page and bucket loads can detect they
@@ -116,10 +110,9 @@ final class GalleryViewModel {
         let survivors = assets.filter { !ids.contains($0.id) }
         assets = []
         pagingNeedsRepair = true
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         append(survivors, nextPage: 1)
         phase = assets.isEmpty ? .empty : .loaded
         yearGroups = []
@@ -168,10 +161,9 @@ final class GalleryViewModel {
             return lhs == rhs ? $0.id < $1.id : lhs > rhs
         }
         assets = []
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         append(ordered, nextPage: repairPage)
         phase = assets.isEmpty ? .empty : .loaded
         let buckets = try? await client.monthBuckets()
@@ -258,6 +250,11 @@ final class GalleryViewModel {
 
     func index(of asset: ImmichAsset) -> Int? { indexById[asset.id] }
 
+    /// Month key ("2025-06") of a loaded Asset, for the scrubber's position marker.
+    func monthKey(ofAssetID id: String) -> String? {
+        indexById[id].flatMap { TimelineGrouping.dayKey(for: assets[$0]) }.map { String($0.prefix(7)) }
+    }
+
     func isSelected(_ assetID: String) -> Bool {
         selectedAssetIDs.contains(assetID)
     }
@@ -331,7 +328,8 @@ final class GalleryViewModel {
         let result: ImmichClient.AssetPage
         switch source {
         case .timeline:
-            return try await client.assetsPage(page: page, size: pageSize, takenBefore: anchor)
+            // Exif carries the dimensions the justified rows need.
+            return try await client.assetsPage(page: page, size: pageSize, takenBefore: anchor, withExif: true)
         case .favorites:
             result = try await client.favoritesPage(page: page, size: pageSize)
         case .archive:
@@ -355,11 +353,10 @@ final class GalleryViewModel {
         pendingSelectionIDs = []
 
         assets = []
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         triggerIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         nextPage = 1
         isLoadingMore = false
         pagingNeedsRepair = false
@@ -377,13 +374,7 @@ final class GalleryViewModel {
                 selectedAssetIDs.insert(asset.id)
             }
             assets.append(asset)
-            let key = asset.fileCreatedAt.map { String($0.prefix(7)) } ?? "unknown"
-            if let i = sectionIndexByKey[key] {
-                sections[i].assets.append(asset)
-            } else {
-                sectionIndexByKey[key] = sections.count
-                sections.append(Section(id: key, title: Self.monthTitle(key), assets: [asset]))
-            }
+            grouping.append(asset)
         }
         triggerIds = Set(assets.suffix(Self.triggerWindow).map(\.id))
     }
@@ -409,24 +400,12 @@ final class GalleryViewModel {
         return f
     }()
 
-    private static let monthTitleFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.dateFormat = "MMMM yyyy"
-        return f
-    }()
-
     private static let monthNameFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US")
         f.dateFormat = "MMMM"
         return f
     }()
-
-    private static func monthTitle(_ key: String) -> String {
-        guard let date = monthKeyFormatter.date(from: key) else { return "Unknown Date" }
-        return monthTitleFormatter.string(from: date)
-    }
 
     private static func monthName(_ key: String) -> String {
         guard let date = monthKeyFormatter.date(from: key) else { return key }
