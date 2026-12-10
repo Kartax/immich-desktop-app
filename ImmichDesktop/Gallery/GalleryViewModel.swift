@@ -18,6 +18,13 @@ final class GalleryViewModel {
         case album(id: String)
         case person(id: String)
         case city(city: String, country: String)
+        /// Smart (CLIP) search results, best match first.
+        case search(query: String)
+
+        var isSearch: Bool {
+            if case .search = self { return true }
+            return false
+        }
     }
 
     enum Phase {
@@ -340,6 +347,8 @@ final class GalleryViewModel {
             result = try await client.assets(forPerson: id, page: page, size: pageSize)
         case .city(let city, let country):
             result = try await client.assets(inCity: city, country: country, page: page, size: pageSize)
+        case .search(let query):
+            result = try await client.smartSearch(query: query, page: page, size: pageSize)
         }
         return (result.assets, result.nextPage)
     }
