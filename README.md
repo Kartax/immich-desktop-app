@@ -183,6 +183,14 @@ a stdio server works the same way.
 The server is not sandboxed (a sandboxed tool cannot be started by another app) and reads
 the app's settings through the App Group entitlement.
 
+### Spotlight
+
+With **Show photos in Spotlight** on (Settings), the library's people, places, dates,
+captions and file names are added to Spotlight; choosing a result opens the photo in
+the gallery. Only text is indexed, not thumbnails. The first pass indexes everything,
+later passes every 6 hours only what changed, with a full pass weekly so deleted photos
+drop out. Turning it off removes the app's items from Spotlight.
+
 ## Project layout
 
 | Path | Purpose |
