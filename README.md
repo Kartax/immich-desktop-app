@@ -103,6 +103,58 @@ large videos therefore require additional free local disk space during upload.
 Stop or wait for unfinished gallery and Finder transfers before changing the server,
 API key, grouping hierarchy, or removing the Finder domain.
 
+### Bulk import / Google Takeout
+
+**Bulk Import…** (status-bar menu, or File ▸ Bulk Import…, ⇧⌘I) replaces the Immich CLI
+and immich-go for moving a large library onto the server. Add one or more folders
+(scanned recursively; hidden files and non-media are skipped) and/or Google Takeout
+exports, review the summary (file count, total size, how many files have Takeout
+metadata, detected albums), then start. Files go through the normal upload path in
+chunks of 200, so the server's checksum de-duplication applies: files already in the
+library count as **already in library** and are never uploaded twice.
+
+**Takeout input.** Add the extracted `Takeout` folder with *Add Folders…*, or the
+`.zip` files with *Add Takeout Zips…*. Zips are extracted **one at a time** into a
+temporary folder in the app's sandbox container with the system `ditto` tool (a child
+of the sandboxed app; Apple Archive cannot read zip). That zip is imported and its
+extraction deleted before the next one starts, so extra disk use stays at about one
+zip. Keep a photo and its JSON in the same zip, as Google exports them: a sidecar in a
+different zip is not found.
+
+**Metadata, matched like immich-go.** A JSON sidecar is found next to each file by
+name: `IMG_1.jpg.json`, `IMG_1.jpg.supplemental-metadata.json` and every truncation of
+it (`.suppl.json`), names cut at Google's 46-character limit (`IMG_1234.j.json`),
+`name(1).jpg` with `name.jpg(1).json`, `-edited` copies sharing the original's JSON,
+and a Live Photo video sharing its still's JSON. From it:
+
+- **Date.** `photoTakenTime` is sent as `fileCreatedAt` and `fileModifiedAt` when the
+  file has no embedded capture date. An embedded EXIF/video date always wins, because
+  it is what Immich shows anyway. After upload, if Immich extracted no date for the
+  asset, `dateTimeOriginal` is set from the sidecar.
+- **Location and description** are set after upload only when the asset has none
+  (`0,0` is Google's "no location" and is ignored).
+- **Favorites and archived** are applied to assets this import created. An asset that
+  already existed on the server keeps its favorite/archive state.
+- **Trashed** items are skipped (switch off *Skip items trashed in Google Photos* to
+  import them).
+- **Albums.** A folder whose `metadata.json` has a title becomes an Immich album with
+  that title (an existing album of the same name is reused); `Photos from YYYY` folders
+  are not albums. Album membership is also added for files that already existed.
+
+Immich extracts EXIF in the background, so location/date are applied in a pass after
+each source finishes, retrying while extraction is pending.
+
+**Pause, resume, report.** Progress (processed files, asset IDs, album mapping) is
+journaled in the app's Application Support folder. **Pause** stops after the current
+files; quitting pauses automatically; reopening Bulk Import offers to resume an
+unfinished import (folders and zips are reopened through saved security-scoped
+bookmarks). The import keeps running when the window is closed. The final report lists
+failed and skipped files and warnings with reasons and can be saved as a text file.
+
+**API key permissions:** `asset.upload`, `asset.read`, `asset.update` (favorites,
+archive, date, location), `album.read`, `album.create` and `albumAsset.create`. The
+window warns when the server reports that the key lacks one (needs `apiKey.read`).
+
 ### Copying Assets from the gallery
 
 Copy prepares all requested originals before replacing the clipboard. Progress and

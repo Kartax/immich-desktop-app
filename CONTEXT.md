@@ -35,3 +35,7 @@ _Avoid_: Import, sync
 **Upload batch**:
 A group of Asset uploads that continues when the gallery window closes, with progress and failures accessible from the menu-bar app. Files succeed or fail independently; temporary connection failures are retried automatically, while rejected files and permission failures require explicit action.
 _Avoid_: Import job, upload session
+
+**Bulk import**:
+A resumable, app-owned import of whole folders or a Google Takeout export (extracted folders or zip files) through Upload batches, so the server's checksum de-duplication applies. Takeout metadata (capture date, location, description, favorites, archive state, albums) is applied to Assets the import created; Assets that already existed keep their state and only gain album membership. Progress is journaled so a stopped import resumes without re-uploading, and it continues when its window closes.
+_Avoid_: Migration, sync

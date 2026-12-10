@@ -33,8 +33,9 @@ extension ImmichClient {
 
     /// SHA-1 allows uncertain uploads to be retried without a second Asset.
     /// Multipart encoding is temporary transport storage, never recovery state.
+    /// `dateFallback` is used as the capture date only when the file has no embedded one.
     func uploadFile(at url: URL, filename: String? = nil,
-                    progress: Progress? = nil) async throws -> AssetUploadResult {
+                    progress: Progress? = nil, dateFallback: Date? = nil) async throws -> AssetUploadResult {
         let name = filename ?? url.lastPathComponent
         let values: URLResourceValues
         do {
@@ -100,8 +101,9 @@ extension ImmichClient {
         let boundary = "ImmichDesktop-" + UUID().uuidString
         let formatter = ISO8601DateFormatter()
         let capturedAt = await originalCaptureDate(at: url, isVideo: type?.conforms(to: .movie) == true || extraVideos.contains(ext))
-        var fields = ["fileCreatedAt": formatter.string(from: capturedAt ?? values.creationDate ?? values.contentModificationDate ?? Date()),
-                      "fileModifiedAt": formatter.string(from: values.contentModificationDate ?? values.creationDate ?? Date()),
+        let fallback = capturedAt == nil ? dateFallback : nil
+        var fields = ["fileCreatedAt": formatter.string(from: capturedAt ?? fallback ?? values.creationDate ?? values.contentModificationDate ?? Date()),
+                      "fileModifiedAt": formatter.string(from: fallback ?? values.contentModificationDate ?? values.creationDate ?? Date()),
                       "visibility": "timeline"]
         if version.major < 3 {
             fields["deviceId"] = "ImmichDesktop"

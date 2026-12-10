@@ -19,10 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var galleryWindow: NSWindow?
+    private var bulkImportWindow: NSWindow?
     private let downloadBatch = DownloadBatch()
     private let copyBatch = CopyBatch()
     private let deletionBatch = DeletionBatch()
     private let uploadBatch = UploadBatch()
+    private lazy var bulkImporter = BulkImporter(uploadBatch: uploadBatch)
     private var uploadStatusMenuItem: NSMenuItem?
     private var domainActivationTask: Task<Void, Never>?
     private var terminationInProgress = false
@@ -211,6 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         finder.target = self
         finder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Open Finder")
         finder.isEnabled = AppConfig.isConfigured
+        let bulk = menu.addItem(withTitle: "Bulk Import…", action: #selector(openBulkImport), keyEquivalent: "")
+        bulk.target = self
+        bulk.image = NSImage(systemSymbolName: "square.and.arrow.up.on.square", accessibilityDescription: "Bulk Import")
         menu.addItem(withTitle: "Open Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
@@ -276,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc private func openGallery() { showGallery() }
+    @objc private func openBulkImport() { showBulkImport() }
 
     @objc private func openFinder() {
         let activationTask = domainActivationTask
@@ -307,6 +313,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             uploadBatch.cancel()
         }
+        if bulkImporter.isActive {
+            let alert = NSAlert()
+            alert.messageText = "Bulk import in progress"
+            alert.informativeText = "Quitting pauses the import after the current files. Progress is saved, and you can resume it from Bulk Import the next time you open the app."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep Importing")
+            alert.addButton(withTitle: "Pause and Quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
         if deletionBatch.phase == .running {
             let alert = NSAlert()
             alert.messageText = "Deletion in progress"
@@ -331,6 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         terminationInProgress = true
         Task { @MainActor in
+            await bulkImporter.pauseAndWait()
             await uploadBatch.waitForCompletion()
             await deletionBatch.waitForCompletion()
             while downloadBatch.phase == .running {
@@ -399,6 +415,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         galleryWindow?.makeKeyAndOrderFront(nil)
     }
 
+    // MARK: - Bulk import window (AppKit-hosted SwiftUI)
+
+    @MainActor private func showBulkImport() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if bulkImportWindow == nil {
+            let window = NSWindow(contentViewController:
+                NSHostingController(rootView: BulkImportView(importer: bulkImporter)))
+            window.title = "Bulk Import"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 620, height: 640))
+            window.contentMinSize = NSSize(width: 560, height: 520)
+            // The importer is app-owned and keeps running while this window is closed.
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.setFrameAutosaveName("BulkImportWindow")
+            window.delegate = self
+            bulkImportWindow = window
+        }
+        bulkImportWindow?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === galleryWindow {
@@ -407,9 +445,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.contentViewController = nil
             galleryWindow = nil
         }
+        if window === bulkImportWindow {
+            window.contentViewController = nil
+            bulkImportWindow = nil
+        }
         // While a window is open the app shows a Dock icon and main menu, so it can
         // be switched to like any other app; with none left it is menu-bar only again.
-        let windowRemains = [settingsWindow, galleryWindow].contains { other in
+        let windowRemains = [settingsWindow, galleryWindow, bulkImportWindow].contains { other in
             guard let other, other !== window else { return false }
             return other.isVisible || other.isMiniaturized
         }
@@ -450,6 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item("Quit Immich Desktop", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("File", [
+            item("Bulk Import…", #selector(AppDelegate.openBulkImport), "i", [.command, .shift]),
+            .separator(),
             item("Close", #selector(NSWindow.performClose(_:)), "w"),
         ])
         // Without an Edit menu, text fields get no Cut/Copy/Paste key equivalents.
