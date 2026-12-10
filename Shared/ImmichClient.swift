@@ -84,6 +84,35 @@ struct ImmichClient {
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
+    func createAlbum(name: String, assetIDs: [String] = []) async throws -> ImmichAlbum {
+        var req = request("albums")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["albumName": name, "assetIds": assetIDs])
+        let (data, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(ImmichAlbum.self, from: data)
+    }
+
+    func renameAlbum(id: String, to name: String) async throws {
+        try await send("albums/\(id)", method: "PATCH", body: ["albumName": name])
+    }
+
+    /// Deletes the album only; its Assets stay in the library.
+    func deleteAlbum(id: String) async throws {
+        try await send("albums/\(id)", method: "DELETE", body: nil)
+    }
+
+    func addAssets(ids: [String], toAlbum albumID: String) async throws {
+        try await send("albums/\(albumID)/assets", method: "PUT", body: ["ids": ids])
+    }
+
+    func removeAssets(ids: [String], fromAlbum albumID: String) async throws {
+        try await send("albums/\(albumID)/assets", method: "DELETE", body: ["ids": ids])
+    }
+
     /// Album metadata only. Since Immich v3 the album response no longer contains
     /// the asset list — fetch assets via `assets(inAlbum:)` instead.
     func album(id: String) async throws -> ImmichAlbum {
