@@ -90,7 +90,7 @@ struct GalleryView: View {
                 )
             }
         }
-        .frame(minWidth: 640, minHeight: 480)
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         // Keep the app-owned batch observable while the gallery is still loading
         // or has temporarily failed to load its timeline.
         .overlay(alignment: .topTrailing) {

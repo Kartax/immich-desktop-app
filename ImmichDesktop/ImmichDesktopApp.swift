@@ -357,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                                          })))
             window.title = "Immich Desktop"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            // An LSUIElement app's windows don't get full-screen support by default.
+            window.collectionBehavior.insert(.fullScreenPrimary)
             window.setContentSize(NSSize(width: 1000, height: 700))
             window.contentMinSize = NSSize(width: 640, height: 480)
             // The gallery owns its timeline and selection only for this window.
