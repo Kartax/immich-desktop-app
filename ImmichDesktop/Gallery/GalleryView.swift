@@ -174,6 +174,10 @@ struct GalleryView: View {
             AlbumsGrid(loader: loader, onOpen: open)
         case (.explore, nil):
             ExploreView(loader: loader, onOpen: open)
+        case (.memories, nil):
+            MemoriesView(loader: loader, onOpen: open)
+        case (.map, nil):
+            PhotoMapView(loader: loader, onOpen: open)
         default:
             assetBrowser
                 // Fill the pane so the header stays on top while the list loads.

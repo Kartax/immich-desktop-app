@@ -16,6 +16,8 @@ final class GalleryViewModel {
         case favorites
         case archive
         case trash
+        /// A fixed set, such as a memory or a map cluster, in the given order.
+        case assets(ids: [String])
         case album(id: String)
         case person(id: String)
         case city(city: String, country: String)
@@ -443,6 +445,12 @@ final class GalleryViewModel {
             result = try await client.archivePage(page: page, size: pageSize)
         case .trash:
             result = try await client.trashPage(page: page, size: pageSize)
+        case .assets(let ids):
+            let start = (page - 1) * pageSize
+            guard start < ids.count else { return ([], nil) }
+            let end = min(start + pageSize, ids.count)
+            let assets = try await client.assets(ids: Array(ids[start..<end]))
+            return (assets, end < ids.count ? page + 1 : nil)
         case .album(let id):
             result = try await client.assets(inAlbum: id, page: page, size: pageSize)
         case .person(let id):
