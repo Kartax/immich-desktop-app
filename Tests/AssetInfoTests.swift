@@ -88,5 +88,8 @@ final class AssetChangeTests: XCTestCase {
         XCTAssertTrue(Model.removes(.restore, from: .trash))
         XCTAssertTrue(Model.removes(.deletePermanently, from: .trash))
         XCTAssertFalse(Model.removes(.favorite(true), from: .trash))
+        XCTAssertTrue(Model.removes(.removeFromAlbum(id: "a"), from: .album(id: "a")))
+        XCTAssertFalse(Model.removes(.removeFromAlbum(id: "a"), from: .album(id: "b")))
+        XCTAssertFalse(Model.removes(.removeFromAlbum(id: "a"), from: .timeline))
     }
 }

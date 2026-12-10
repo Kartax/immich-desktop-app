@@ -36,6 +36,11 @@ struct GalleryView: View {
     @State private var confirmingEmptyTrash = false
     /// Assets waiting for the user to confirm deleting them for good.
     @State private var permanentDeletion: [ImmichAsset]?
+    /// Albums offered by "Add to Album", loaded when a selection begins.
+    @State private var albumChoices: [ImmichAlbum] = []
+    /// Assets waiting for a name for the new album they go into.
+    @State private var newAlbumAssets: [ImmichAsset]?
+    @State private var newAlbumName = ""
     /// The submitted query while search results are listed.
     @State private var searchQuery: String?
 
@@ -697,6 +702,66 @@ struct GalleryView: View {
         }
     }
 
+    private var addToAlbumMenu: some View {
+        Menu {
+            Button("New Album…") {
+                newAlbumName = ""
+                newAlbumAssets = model.selectedAssets
+            }
+            if !albumChoices.isEmpty { Divider() }
+            ForEach(albumChoices) { album in
+                Button(album.albumName) { addToAlbum(album.id, model.selectedAssets) }
+            }
+        } label: {
+            Image(systemName: "rectangle.stack.badge.plus")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(operationRunning || actionPending)
+        .accessibilityLabel("Add selected Assets to an album")
+        .help("Add to Album")
+        .task {
+            albumChoices = (try? await loader.client?.albums())?
+                .sorted { $0.albumName.localizedStandardCompare($1.albumName) == .orderedAscending } ?? []
+        }
+        .alert("New Album", isPresented: Binding(
+            get: { newAlbumAssets != nil }, set: { if !$0 { newAlbumAssets = nil } })) {
+            TextField("Album name", text: $newAlbumName)
+            Button("Create") {
+                if let assets = newAlbumAssets { createAlbum(named: newAlbumName, with: assets) }
+                newAlbumAssets = nil
+            }
+            .disabled(newAlbumName.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) { newAlbumAssets = nil }
+        }
+    }
+
+    private func addToAlbum(_ albumID: String, _ assets: [ImmichAsset]) {
+        runAlbumAction { try await $0.addAssets(ids: assets.map(\.id), toAlbum: albumID) }
+    }
+
+    private func createAlbum(named name: String, with assets: [ImmichAsset]) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        runAlbumAction { _ = try await $0.createAlbum(name: name, assetIDs: assets.map(\.id)) }
+    }
+
+    /// Adding to an album leaves the current list as it is, so only the selection ends.
+    private func runAlbumAction(_ action: @escaping (ImmichClient) async throws -> Void) {
+        guard !operationRunning, !actionPending, let client = loader.client else { return }
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await action(client)
+                model.clearSelection()
+            } catch {
+                updateError = "Couldn't change the album: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private var libraryActions: some View {
         let selected = model.selectedAssets
         let allFavorite = !selected.isEmpty && selected.allSatisfy { $0.isFavorite == true }
@@ -723,6 +788,18 @@ struct GalleryView: View {
             .disabled(!canUpdateAssets)
             .accessibilityLabel(unarchive ? "Unarchive selected Assets" : "Archive selected Assets")
             .help((unarchive ? "Unarchive selected Assets" : "Archive selected Assets") + updateHelpSuffix)
+            addToAlbumMenu
+            if case .album(let albumID) = model.source {
+                Button {
+                    apply(.removeFromAlbum(id: albumID), to: selected)
+                } label: {
+                    Image(systemName: "rectangle.stack.badge.minus")
+                }
+                .buttonStyle(.plain)
+                .disabled(operationRunning || actionPending)
+                .accessibilityLabel("Remove selected Assets from this album")
+                .help("Remove from Album")
+            }
             Button {
                 startCopy(assets: model.selectedAssets)
             } label: {
@@ -774,6 +851,7 @@ struct GalleryView: View {
     private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
         switch change {
         case .restore, .deletePermanently: guard canManageTrash else { return }
+        case .removeFromAlbum: guard !operationRunning, !actionPending else { return }
         case .favorite, .archive: guard canUpdateAssets else { return }
         }
         guard !assets.isEmpty else { return }

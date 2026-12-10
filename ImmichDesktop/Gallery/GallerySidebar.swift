@@ -54,6 +54,11 @@ struct AlbumsGrid: View {
 
     @State private var albums: [ImmichAlbum]?
     @State private var failure: String?
+    @State private var actionError: String?
+    @State private var creating = false
+    @State private var renaming: ImmichAlbum?
+    @State private var deleting: ImmichAlbum?
+    @State private var nameField = ""
 
     var body: some View {
         Group {
@@ -66,7 +71,11 @@ struct AlbumsGrid: View {
                     Button("Retry") { Task { await load() } }
                 }
             } else if let albums, albums.isEmpty {
-                ContentUnavailableView("No Albums", systemImage: "rectangle.stack")
+                ContentUnavailableView {
+                    Label("No Albums", systemImage: "rectangle.stack")
+                } actions: {
+                    Button("New Album…") { startCreating() }
+                }
             } else if let albums {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 18)], spacing: 22) {
@@ -79,15 +88,80 @@ struct AlbumsGrid: View {
                                           subtitle: album.assetCount.map { "\($0) \($0 == 1 ? "item" : "items")" })
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Rename…") {
+                                    nameField = album.albumName
+                                    renaming = album
+                                }
+                                Button("Delete Album…", role: .destructive) { deleting = album }
+                            }
                         }
                     }
                     .padding(20)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Button("New Album…", systemImage: "plus") { startCreating() }
+                            .buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
                 }
             } else {
                 ProgressView("Loading Albums…")
             }
         }
         .task { await load() }
+        .alert("New Album", isPresented: $creating) {
+            TextField("Album name", text: $nameField)
+            Button("Create") { run { _ = try await $0.createAlbum(name: trimmedName) } }
+                .disabled(trimmedName.isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename Album", isPresented: Binding(
+            get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Album name", text: $nameField)
+            Button("Rename") {
+                if let album = renaming { run { try await $0.renameAlbum(id: album.id, to: trimmedName) } }
+            }
+            .disabled(trimmedName.isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete \u{201C}\(deleting?.albumName ?? "")\u{201D}?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete Album", role: .destructive) {
+                if let album = deleting { run { try await $0.deleteAlbum(id: album.id) } }
+            }
+        } message: {
+            Text("The album is deleted. Its photos and videos stay in your library.")
+        }
+        .alert("Couldn't Change the Album", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
+    }
+
+    private var trimmedName: String { nameField.trimmingCharacters(in: .whitespaces) }
+
+    private func startCreating() {
+        nameField = ""
+        creating = true
+    }
+
+    /// Runs an album change, then reloads the albums to show it.
+    private func run(_ action: @escaping (ImmichClient) async throws -> Void) {
+        guard let client = loader.client else { return }
+        Task {
+            do {
+                try await action(client)
+            } catch {
+                actionError = error.localizedDescription
+            }
+            await load()
+        }
     }
 
     private func load() async {

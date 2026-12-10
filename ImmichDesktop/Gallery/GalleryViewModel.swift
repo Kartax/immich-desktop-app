@@ -60,6 +60,7 @@ final class GalleryViewModel {
         case restore
         /// Trash only: deleted for good.
         case deletePermanently
+        case removeFromAlbum(id: String)
     }
 
     private(set) var phase: Phase = .loading
@@ -164,6 +165,8 @@ final class GalleryViewModel {
                 try await client.restoreFromTrash(ids: ids)
             case .deletePermanently:
                 try await client.deletePermanently(ids: ids)
+            case .removeFromAlbum(let albumID):
+                try await client.removeAssets(ids: ids, fromAlbum: albumID)
             }
         } catch {
             restoreLocally(previous)
@@ -185,6 +188,7 @@ final class GalleryViewModel {
             return archived
         case (.favorite(let favorite), .favorites): return !favorite
         case (.restore, .trash), (.deletePermanently, .trash): return true
+        case (.removeFromAlbum(let removed), .album(let shown)): return removed == shown
         default: return false
         }
     }
@@ -195,7 +199,7 @@ final class GalleryViewModel {
             switch change {
             case .favorite(let value): assets[i].isFavorite = value
             case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
-            case .restore, .deletePermanently: break
+            case .restore, .deletePermanently, .removeFromAlbum: break
             }
         }
         regroup()
