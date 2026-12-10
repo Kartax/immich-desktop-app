@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return image
     }()
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Read before anything else handles an Apple event: once another event is
+        // processed, currentAppleEvent no longer describes how the app was launched.
+        let launchedAtLogin = Self.launchedAsLoginItem
         setupStatusItem()
         NSApp.mainMenu = Self.makeMainMenu()
 
@@ -68,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 await deletionBatch.refreshCapabilities()
                 await DomainManager.signalDeletionChanges()
             }
+            // Opened by the user (Dock, Finder, Spotlight): show the gallery. Started
+            // at login: stay quietly in the menu bar.
+            if !launchedAtLogin { showGallery() }
         } else {
             // Nothing set up yet — bring the settings window up so the app is usable.
             showSettings()
@@ -85,6 +91,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// Keep the app alive when the settings window is closed (it's a menu bar app).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Opening the app again while it runs (Dock, Finder, Spotlight) brings up a window
+    /// when none is showing; otherwise AppKit just brings the open ones forward.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag else { return true }
+        if AppConfig.isConfigured { showGallery() } else { showSettings() }
+        return false
+    }
+
+    private static var launchedAsLoginItem: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
 
     // MARK: - Status item
 
