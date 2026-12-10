@@ -154,6 +154,8 @@ struct GalleryView: View {
             ExploreView(loader: loader, onOpen: open)
         default:
             assetBrowser
+                // Fill the pane so the header stays on top while the list loads.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if selectedIndex == nil {
                         if let searchQuery {
