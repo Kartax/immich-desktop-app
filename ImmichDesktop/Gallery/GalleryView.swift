@@ -29,6 +29,9 @@ struct GalleryView: View {
     @State private var appliedDeletionIDs = Set<String>()
     @State private var section: GallerySection? = .photos
     @State private var collection: GalleryCollection?
+    @State private var searchText = ""
+    /// The submitted query while search results are listed.
+    @State private var searchQuery: String?
 
     init(downloadBatch: DownloadBatch, copyBatch: CopyBatch, deletionBatch: DeletionBatch, uploadBatch: UploadBatch,
          canStartOperation: @escaping () -> Bool) {
@@ -51,7 +54,7 @@ struct GalleryView: View {
             .disabled(operationRunning || actionPending)
         } detail: {
             detail
-                .navigationTitle(collection?.title ?? section?.title ?? "Immich Desktop")
+                .navigationTitle(windowTitle)
                 .toolbar {
                     // A plain slider, without the glass capsule macOS 26 puts
                     // around toolbar items.
@@ -63,6 +66,12 @@ struct GalleryView: View {
                     }
                 }
         }
+        .searchable(text: $searchText, placement: .toolbar, prompt: "Search photos")
+        .onSubmit(of: .search) { submitSearch() }
+        .onChange(of: searchText) { _, text in
+            if text.isEmpty && searchQuery != nil { endSearch() }
+        }
+        .background(WindowTitleSetter(title: windowTitle))
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -128,6 +137,10 @@ struct GalleryView: View {
         .onChange(of: section) { _, newSection in
             selectedIndex = nil
             collection = nil
+            if newSection != nil {
+                searchQuery = nil
+                searchText = ""
+            }
             if let source = newSection?.source { show(source) }
         }
     }
@@ -142,8 +155,12 @@ struct GalleryView: View {
         default:
             assetBrowser
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if let collection, selectedIndex == nil {
-                        collectionHeader(collection)
+                    if selectedIndex == nil {
+                        if let searchQuery {
+                            searchHeader(searchQuery)
+                        } else if let collection {
+                            collectionHeader(collection)
+                        }
                     }
                 }
         }
@@ -166,6 +183,46 @@ struct GalleryView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    private var windowTitle: String {
+        if searchQuery != nil { return "Search" }
+        return collection?.title ?? section?.title ?? "Immich Desktop"
+    }
+
+    private func searchHeader(_ query: String) -> some View {
+        HStack(spacing: 8) {
+            Text("Results for \u{201C}\(query)\u{201D}")
+                .font(.title2.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+            Button("Clear") { endSearch() }
+                .buttonStyle(.borderless)
+                .disabled(operationRunning || actionPending)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    /// Lists smart-search results in place of the selected section. Like the
+    /// sidebar, a search replaces the loaded Assets, so it waits for operations.
+    private func submitSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !operationRunning, !actionPending else { return }
+        searchQuery = query
+        section = nil
+        selectedIndex = nil
+        collection = nil
+        show(.search(query: query))
+    }
+
+    /// Back to the timeline, as when the search field is cleared on the web.
+    private func endSearch() {
+        guard searchQuery != nil, !operationRunning, !actionPending else { return }
+        searchQuery = nil
+        searchText = ""
+        section = .photos
     }
 
     private func open(_ collection: GalleryCollection) {
@@ -196,7 +253,11 @@ struct GalleryView: View {
                 }
             case .empty:
                 ContentUnavailableView {
-                    Label("No Assets", systemImage: "photo.on.rectangle")
+                    if case .search(let query) = model.source {
+                        Label("No Results for \u{201C}\(query)\u{201D}", systemImage: "magnifyingglass")
+                    } else {
+                        Label("No Assets", systemImage: "photo.on.rectangle")
+                    }
                 } description: {
                     if model.source == .timeline {
                         Text("Drop image or video files here to upload originals to your Immich library.")
@@ -257,6 +318,14 @@ struct GalleryView: View {
     private static let gridPadding: CGFloat = 4
     private static let rowHeightRange: ClosedRange<Double> = 120...400
 
+    /// Search results keep their relevance order in one block, without date
+    /// headers, as on the web.
+    private var displayedMonths: [TimelineMonth] {
+        guard model.source.isSearch else { return model.sections }
+        return [TimelineMonth(id: "results", title: "",
+                              days: [TimelineDay(id: "results", title: "", assets: model.assets)])]
+    }
+
     private var showsScrubber: Bool {
         model.source == .timeline && !model.yearGroups.isEmpty
     }
@@ -268,7 +337,7 @@ struct GalleryView: View {
             VStack(spacing: 0) {
                 LazyVStack(alignment: .leading, spacing: Self.tileSpacing,
                            pinnedViews: [.sectionHeaders]) {
-                    ForEach(model.sections) { month in
+                    ForEach(displayedMonths) { month in
                         Section {
                             ForEach(month.days) { day in
                                 if !day.title.isEmpty {
@@ -285,7 +354,9 @@ struct GalleryView: View {
                                 }
                             }
                         } header: {
-                            sectionHeader(month.title)
+                            if !month.title.isEmpty {
+                                sectionHeader(month.title)
+                            }
                         }
                     }
                 }
@@ -994,6 +1065,19 @@ private struct GalleryCell: View {
 
 /// Handles the gallery's asynchronous copy without asking SwiftUI to publish
 /// an immediate item-provider payload that could replace the existing clipboard.
+/// The gallery window is created by AppKit, which does not pick up SwiftUI's
+/// navigation title; mirror it onto the window so Mission Control and the
+/// Window menu name the current section.
+private struct WindowTitleSetter: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.title = title }
+    }
+}
+
 private struct GalleryCopyCommandHandler: NSViewRepresentable {
     let onCopy: () -> Void
 
