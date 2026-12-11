@@ -202,6 +202,12 @@ Info panel. Tagging needs the API key's `tag.read`, `tag.create`, `tag.asset` an
 30 days, whenever it was taken, grouped by the date taken like **Photos** (Immich's search
 can only order by date taken). Archived uploads appear under **Archive** only.
 
+### Videos and Live Photos
+
+Under **Media Types** in the gallery sidebar, **Videos** and **Live Photos** list just those
+Assets, newest taken first. Immich's search cannot tell screenshots, selfies or panoramas
+apart, so those are not offered.
+
 ## Project layout
 
 | Path | Purpose |

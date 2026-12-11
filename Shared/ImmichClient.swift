@@ -369,6 +369,22 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// One page of videos (`.video`) or Live Photos (`.livePhoto`), newest taken first;
+    /// archived ones appear under Archive only.
+    func assets(ofMediaType mediaType: MediaType, page: Int, size: Int) async throws -> AssetPage {
+        var filters: [String: Any] = ["withExif": true, "visibility": "timeline"]
+        switch mediaType {
+        case .video: filters["type"] = "VIDEO"
+        case .livePhoto: filters["isMotion"] = true
+        }
+        return try await searchPage(filters, page: page, size: size)
+    }
+
+    /// The kinds of Asset Immich's metadata search can pick out (v1.135+).
+    enum MediaType: Hashable {
+        case video, livePhoto
+    }
+
     /// Assets uploaded in the last `days` days, newest taken first (metadata search can
     /// only order by date taken), as on the web: archived ones appear under Archive only.
     func recentlyAddedPage(page: Int, size: Int, days: Int = ImmichClient.recentlyAddedDays,

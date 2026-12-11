@@ -16,6 +16,7 @@ final class GalleryViewModel {
         case favorites
         /// Uploaded in the last 30 days.
         case recentlyAdded
+        case mediaType(ImmichClient.MediaType)
         case archive
         case trash
         /// A fixed set, such as a memory or a map cluster, in the given order.
@@ -200,7 +201,7 @@ final class GalleryViewModel {
         switch (change, source) {
         case (.archive(let archived), .archive): return !archived
         case (.archive(let archived), .timeline), (.archive(let archived), .favorites),
-             (.archive(let archived), .recentlyAdded),
+             (.archive(let archived), .recentlyAdded), (.archive(let archived), .mediaType),
              (.archive(let archived), .person), (.archive(let archived), .city),
              (.archive(let archived), .tag),
              (.archive(let archived), .search):
@@ -452,6 +453,8 @@ final class GalleryViewModel {
             result = try await client.favoritesPage(page: page, size: pageSize)
         case .recentlyAdded:
             result = try await client.recentlyAddedPage(page: page, size: pageSize)
+        case .mediaType(let mediaType):
+            result = try await client.assets(ofMediaType: mediaType, page: page, size: pageSize)
         case .archive:
             result = try await client.archivePage(page: page, size: pageSize)
         case .trash:
