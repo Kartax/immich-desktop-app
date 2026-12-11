@@ -16,6 +16,9 @@ struct ImmichClient {
     let apiKey: String
     let configurationVersion: Int
     let session: URLSession
+    /// A signed-in session's token, sent instead of the API key when set. Only the
+    /// Locked Folder uses one: Immich opens it to PIN-unlocked sessions, never to API keys.
+    var sessionToken: String?
 
     /// A credential-scoped, non-secret journal/cache namespace; never store the key.
     let connectionID: String
@@ -63,7 +66,11 @@ struct ImmichClient {
     func request(_ path: String) -> URLRequest {
         let url = URL(string: baseURL.absoluteString + "/" + path)!
         var req = URLRequest(url: url)
-        req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        if let sessionToken {
+            req.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
+        } else {
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        }
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         return req
     }
@@ -317,7 +324,7 @@ struct ImmichClient {
     /// when needed). Inject the headers via `AVURLAssetHTTPHeaderFieldsKey`.
     func videoPlaybackResource(id: String) -> (url: URL, headers: [String: String]) {
         (URL(string: baseURL.absoluteString + "/assets/\(id)/video/playback")!,
-         ["x-api-key": apiKey])
+         sessionToken.map { ["Authorization": "Bearer \($0)"] } ?? ["x-api-key": apiKey])
     }
 
     // MARK: - Timeline (All Photos by year/month)
@@ -383,6 +390,12 @@ struct ImmichClient {
     /// The kinds of Asset Immich's metadata search can pick out (v1.135+).
     enum MediaType: Hashable {
         case video, livePhoto
+    }
+
+    /// One page of the Locked Folder, newest taken first. Needs a client whose
+    /// `sessionToken` belongs to a PIN-unlocked session.
+    func lockedPage(page: Int, size: Int) async throws -> AssetPage {
+        try await searchPage(["withExif": true, "visibility": "locked"], page: page, size: size)
     }
 
     /// Assets uploaded in the last `days` days, newest taken first (metadata search can
@@ -597,7 +610,8 @@ struct ImmichClient {
         try await updateAssets(["ids": ids, "isFavorite": isFavorite])
     }
 
-    /// `visibility` is "timeline" or "archive" (hidden and locked are not offered).
+    /// `visibility` is "timeline", "archive", or "locked" (the last, and moving Assets
+    /// out of the Locked Folder, only through a PIN-unlocked session).
     func updateAssets(ids: [String], visibility: String) async throws {
         try await updateAssets(["ids": ids, "visibility": visibility])
     }

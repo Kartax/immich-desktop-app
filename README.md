@@ -208,6 +208,18 @@ Under **Media Types** in the gallery sidebar, **Videos** and **Live Photos** lis
 Assets, newest taken first. Immich's search cannot tell screenshots, selfies or panoramas
 apart, so those are not offered.
 
+### Locked Folder
+
+**Locked Folder** in the gallery sidebar opens Immich's locked folder. Immich shows it
+only to a signed-in session unlocked with the account's PIN, never to API keys, so the
+first visit asks for your Immich email and password; the session token is kept in the
+Keychain and the password is not stored. Enter the PIN to see the locked photos;
+double-click one to view it, or select some and click **Move Out of Locked Folder**.
+While the folder is unlocked, the lock button in the gallery's selection bar moves
+selected photos into it. **Lock** signs the session out; otherwise Immich locks the folder
+again after 15 minutes without use. Set the PIN in Immich's web app first. Locked photos
+are fetched without the gallery's thumbnail disk cache.
+
 ## Project layout
 
 | Path | Purpose |
