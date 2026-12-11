@@ -283,6 +283,23 @@ and size; location can be removed from `.mov`, `.mp4` and `.m4v`. A file whose
 location can't be removed (a RAW original kept as RAW, for example) is reported as a
 failure rather than exported with its location. The last choices are remembered.
 
+### Shortcuts
+
+The app adds actions to the Shortcuts app (and Spotlight and Siri), using the app's
+saved server connection:
+
+- **Find Immich Photos** — smart search text, or the newest items, filtered by album,
+  type, favorites and date taken, up to 1000 results.
+- **Get Immich Photo Files** — downloads photos as files: original or edited, in the
+  original format or as JPEG, HEIC or PNG, optionally smaller or without location (the
+  same processing as the Download export options).
+- **Upload to Immich** — uploads files, optionally into an album; files already on the
+  server are not uploaded again.
+- **Add to Immich Album**, **Create Immich Album** and **Show in Immich Desktop**.
+
+Photos and albums can also be picked by typing in an action's field, which searches
+the server.
+
 ### Spotlight
 
 With **Show photos in Spotlight** on (Settings), the library's people, places, dates,

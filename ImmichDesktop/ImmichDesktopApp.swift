@@ -50,10 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
         guard userActivity.activityType == CSSearchableItemActionType,
               let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return false }
+        showAsset(id: id)
+        return true
+    }
+
+    /// Opens the gallery on one Asset; used by Spotlight results and Shortcuts.
+    func showAsset(id: String) {
         GalleryOpenRequest.pendingAssetID = id
         showGallery()
         NotificationCenter.default.post(name: GalleryOpenRequest.notification, object: nil)
-        return true
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
