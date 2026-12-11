@@ -20,6 +20,7 @@ final class GalleryViewModel {
         case assets(ids: [String])
         case album(id: String)
         case person(id: String)
+        case tag(id: String)
         case city(city: String, country: String)
         /// Smart (CLIP) search results, best match first.
         case search(query: String)
@@ -63,6 +64,7 @@ final class GalleryViewModel {
         /// Trash only: deleted for good.
         case deletePermanently
         case removeFromAlbum(id: String)
+        case removeTag(id: String)
     }
 
     private(set) var phase: Phase = .loading
@@ -169,6 +171,8 @@ final class GalleryViewModel {
                 try await client.deletePermanently(ids: ids)
             case .removeFromAlbum(let albumID):
                 try await client.removeAssets(ids: ids, fromAlbum: albumID)
+            case .removeTag(let tagID):
+                try await client.untagAssets(ids: ids, tagID: tagID)
             }
         } catch {
             restoreLocally(previous)
@@ -195,11 +199,13 @@ final class GalleryViewModel {
         case (.archive(let archived), .archive): return !archived
         case (.archive(let archived), .timeline), (.archive(let archived), .favorites),
              (.archive(let archived), .person), (.archive(let archived), .city),
+             (.archive(let archived), .tag),
              (.archive(let archived), .search):
             return archived
         case (.favorite(let favorite), .favorites): return !favorite
         case (.restore, .trash), (.deletePermanently, .trash): return true
         case (.removeFromAlbum(let removed), .album(let shown)): return removed == shown
+        case (.removeTag(let removed), .tag(let shown)): return removed == shown
         default: return false
         }
     }
@@ -210,7 +216,7 @@ final class GalleryViewModel {
             switch change {
             case .favorite(let value): assets[i].isFavorite = value
             case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
-            case .restore, .deletePermanently, .removeFromAlbum: break
+            case .restore, .deletePermanently, .removeFromAlbum, .removeTag: break
             }
         }
         regroup()
@@ -455,6 +461,8 @@ final class GalleryViewModel {
             result = try await client.assets(inAlbum: id, page: page, size: pageSize)
         case .person(let id):
             result = try await client.assets(forPerson: id, page: page, size: pageSize)
+        case .tag(let id):
+            result = try await client.assets(withTag: id, page: page, size: pageSize)
         case .city(let city, let country):
             result = try await client.assets(inCity: city, country: country, page: page, size: pageSize)
         case .search(let query):

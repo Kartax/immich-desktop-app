@@ -32,6 +32,10 @@ struct AssetInfoPanel: View {
                         .compactMap { $0 }.joined(separator: "\n").nilIfEmpty)
                 }
                 if !people.isEmpty { peopleSection }
+                if let tags = shown.tags, !tags.isEmpty {
+                    row("tag", tags.map(\.value).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                        .joined(separator: ", "), nil)
+                }
                 if let place = AssetInfoFormat.place(exif) {
                     row("mappin.and.ellipse", place.title, place.subtitle)
                 }

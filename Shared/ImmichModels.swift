@@ -51,6 +51,15 @@ struct ImmichExif: Codable, Equatable {
     var description: String? = nil
 }
 
+/// An Immich tag. `value` is the full path ("People/Ila"); `name` its last part.
+struct ImmichTag: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let value: String
+    var parentId: String? = nil
+    var color: String? = nil
+}
+
 struct ImmichPerson: Codable, Equatable {
     let id: String
     let name: String?        // "" or null for unnamed; filter on load
@@ -84,6 +93,8 @@ struct ImmichAsset: Codable, Identifiable, Equatable {
     var people: [ImmichPerson]? = nil
     /// The motion part of a Live Photo, itself a hidden video Asset.
     var livePhotoVideoId: String? = nil
+    /// Only included by GET /assets/{id}.
+    var tags: [ImmichTag]? = nil
 
     /// Width / height as displayed, or nil when the server did not report a size.
     /// Falls back to EXIF dimensions, which are stored unrotated: EXIF orientations

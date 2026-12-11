@@ -41,6 +41,11 @@ struct GalleryView: View {
     @State private var permanentDeletion: [ImmichAsset]?
     /// Albums offered by "Add to Album", loaded when a selection begins.
     @State private var albumChoices: [ImmichAlbum] = []
+    /// Tags offered by the selection bar's Tag menu, loaded when a selection begins.
+    @State private var tagChoices: [ImmichTag] = []
+    /// Assets waiting for the name of a new tag to put on them.
+    @State private var newTagAssets: [ImmichAsset]?
+    @State private var newTagName = ""
     /// Assets waiting for a name for the new album they go into.
     @State private var newAlbumAssets: [ImmichAsset]?
     @State private var newAlbumName = ""
@@ -189,6 +194,8 @@ struct GalleryView: View {
             ExploreView(loader: loader, onOpen: open)
         case (.people, nil):
             PeopleView(loader: loader, onOpen: open)
+        case (.tags, nil):
+            TagsView(loader: loader, onOpen: open)
         case (.memories, nil):
             MemoriesView(loader: loader, onOpen: open)
         case (.map, nil):
@@ -791,6 +798,67 @@ struct GalleryView: View {
         }
     }
 
+    private var tagMenu: some View {
+        Menu {
+            Button("New Tag…") {
+                newTagName = ""
+                newTagAssets = model.selectedAssets
+            }
+            if !tagChoices.isEmpty { Divider() }
+            ForEach(tagChoices) { tag in
+                Button(tag.value) { tagAssets(model.selectedAssets, path: nil, tagID: tag.id) }
+            }
+        } label: {
+            Image(systemName: "tag")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(operationRunning || actionPending)
+        .accessibilityLabel("Tag the selected Assets")
+        .help("Tag")
+        .task {
+            tagChoices = (try? await loader.client?.tags())?
+                .sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending } ?? []
+        }
+        .alert("New Tag", isPresented: Binding(
+            get: { newTagAssets != nil }, set: { if !$0 { newTagAssets = nil } })) {
+            TextField("Name, or Parent/Child", text: $newTagName)
+            Button("Tag") {
+                if let assets = newTagAssets {
+                    tagAssets(assets, path: TagNode.normalizedPath(newTagName), tagID: nil)
+                }
+                newTagAssets = nil
+            }
+            .disabled(TagNode.normalizedPath(newTagName).isEmpty)
+            Button("Cancel", role: .cancel) { newTagAssets = nil }
+        }
+    }
+
+    /// Puts an existing tag (`tagID`) or a new one at `path` on the Assets.
+    private func tagAssets(_ assets: [ImmichAsset], path: String?, tagID: String?) {
+        guard !operationRunning, !actionPending, let client = loader.client, !assets.isEmpty else { return }
+        let ids = assets.map(\.id)
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                let id: String
+                if let tagID {
+                    id = tagID
+                } else if let path, !path.isEmpty {
+                    id = try await client.upsertTag(path: path).id
+                } else {
+                    return
+                }
+                try await client.tagAssets(ids: ids, tagID: id)
+                model.clearSelection()
+            } catch {
+                updateError = "Couldn't tag the selection: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func addToAlbum(_ albumID: String, _ assets: [ImmichAsset]) {
         runAlbumAction { try await $0.addAssets(ids: assets.map(\.id), toAlbum: albumID) }
     }
@@ -843,6 +911,7 @@ struct GalleryView: View {
             .accessibilityLabel(unarchive ? "Unarchive selected Assets" : "Archive selected Assets")
             .help((unarchive ? "Unarchive selected Assets" : "Archive selected Assets") + updateHelpSuffix)
             addToAlbumMenu
+            tagMenu
             Button {
                 shareRequest = ShareRequest(target: .assets(ids: selected.map(\.id)),
                                             subject: selected.count == 1 ? selected[0].originalFileName : "\(selected.count) photos")
@@ -854,6 +923,17 @@ struct GalleryView: View {
             .accessibilityLabel("Share a link to the selected Assets")
             .help("Share Link")
             describeButton(selected, updateHelpSuffix: updateHelpSuffix)
+            if case .tag(let tagID) = model.source {
+                Button {
+                    apply(.removeTag(id: tagID), to: selected)
+                } label: {
+                    Image(systemName: "tag.slash")
+                }
+                .buttonStyle(.plain)
+                .disabled(operationRunning || actionPending)
+                .accessibilityLabel("Remove this tag from the selected Assets")
+                .help("Remove Tag")
+            }
             if case .album(let albumID) = model.source {
                 Button {
                     apply(.removeFromAlbum(id: albumID), to: selected)
@@ -964,7 +1044,7 @@ struct GalleryView: View {
     private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
         switch change {
         case .restore, .deletePermanently: guard canManageTrash else { return }
-        case .removeFromAlbum: guard !operationRunning, !actionPending else { return }
+        case .removeFromAlbum, .removeTag: guard !operationRunning, !actionPending else { return }
         case .favorite, .archive: guard canUpdateAssets else { return }
         }
         guard !assets.isEmpty else { return }
