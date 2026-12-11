@@ -158,6 +158,16 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+### Describing photos with Apple Intelligence
+
+On macOS 27 or later, select Assets in the gallery and click **Describe** (the
+photo-with-text button) to write a short description of each into Immich, where it
+shows in the Info panel and helps search find the photo. Apple's on-device model writes
+the descriptions from the server's preview image, so nothing leaves the Mac and no API
+key is needed; Apple Intelligence must be turned on. Assets that already have a
+description are skipped, so text written by hand is never replaced. The button needs
+the API key's `asset.update` permission and is hidden on older macOS.
+
 ## Project layout
 
 | Path | Purpose |
@@ -180,8 +190,9 @@ which is unreliable for App Groups on macOS.
    permissions: `album.read`, `asset.read`, `asset.download`, `asset.view` — all four
    (`asset.view` gates the thumbnail endpoint, so grid previews need it) — plus
    `person.read` for the Persons view.
-   Optionally grant **`asset.upload`** for uploads and **`asset.delete`** for gallery
-   deletion; existing read-only keys remain valid for browsing and downloading.
+   Optionally grant **`asset.upload`** for uploads, **`asset.delete`** for gallery
+   deletion and **`asset.update`** for favoriting and archiving in the gallery;
+   existing read-only keys remain valid for browsing and downloading.
    No additional key-management permission is required. Upload requests adapt the
    required multipart fields to pre-v3 and v3 servers; checksum checks use `asset.upload`.
 
