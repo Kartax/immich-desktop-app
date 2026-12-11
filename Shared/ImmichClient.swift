@@ -84,6 +84,35 @@ struct ImmichClient {
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
+    func createAlbum(name: String, assetIDs: [String] = []) async throws -> ImmichAlbum {
+        var req = request("albums")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["albumName": name, "assetIds": assetIDs])
+        let (data, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(ImmichAlbum.self, from: data)
+    }
+
+    func renameAlbum(id: String, to name: String) async throws {
+        try await send("albums/\(id)", method: "PATCH", body: ["albumName": name])
+    }
+
+    /// Deletes the album only; its Assets stay in the library.
+    func deleteAlbum(id: String) async throws {
+        try await send("albums/\(id)", method: "DELETE", body: nil)
+    }
+
+    func addAssets(ids: [String], toAlbum albumID: String) async throws {
+        try await send("albums/\(albumID)/assets", method: "PUT", body: ["ids": ids])
+    }
+
+    func removeAssets(ids: [String], fromAlbum albumID: String) async throws {
+        try await send("albums/\(albumID)/assets", method: "DELETE", body: ["ids": ids])
+    }
+
     /// Album metadata only. Since Immich v3 the album response no longer contains
     /// the asset list — fetch assets via `assets(inAlbum:)` instead.
     func album(id: String) async throws -> ImmichAlbum {
@@ -273,10 +302,15 @@ struct ImmichClient {
         case preview     // larger, for enlarged views
     }
 
-    func thumbnail(id: String, size: ThumbnailSize = .thumbnail) async throws -> Data {
-        let (data, _) = try await URLSession.shared.data(
-            for: request("assets/\(id)/thumbnail?size=\(size.rawValue)"))
+    func thumbnail(id: String, size: ThumbnailSize = .thumbnail,
+                   session: URLSession = .shared) async throws -> Data {
+        let (data, _) = try await session.data(for: thumbnailRequest(id: id, size: size))
         return data
+    }
+
+    /// Also the key under which a caching session stores the thumbnail.
+    func thumbnailRequest(id: String, size: ThumbnailSize) -> URLRequest {
+        request("assets/\(id)/thumbnail?size=\(size.rawValue)")
     }
 
     /// URL + auth header for streaming a video with AVPlayer (the server transcodes
@@ -300,14 +334,17 @@ struct ImmichClient {
     /// in more while scrolling instead of materializing the whole library.
     /// `takenBefore` anchors the timeline at a date (gallery "jump to month") without
     /// loading any intervening pages.
+    /// `withExif` adds the dimensions a justified layout needs, at the cost of a larger response.
     func assetsPage(page: Int, size: Int = 200,
-                    takenBefore: String? = nil) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
+                    takenBefore: String? = nil,
+                    withExif: Bool = false) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
         var body: [String: Any] = [
             // Since v3 the search defaults to any visibility (archived, hidden, …);
             // pin it to keep the timeline showing only timeline-visible assets.
             "visibility": "timeline",
         ]
         if let takenBefore { body["takenBefore"] = takenBefore }
+        if withExif { body["withExif"] = true }
         let result = try await searchPage(body, page: page, size: size)
         return (result.assets, result.nextPage)
     }
@@ -323,6 +360,171 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// One page of favorites, as on the web: archived favorites appear under Archive only.
+    func favoritesPage(page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "isFavorite": true,
+            "withExif": true,
+            "visibility": "timeline",
+        ], page: page, size: size)
+    }
+
+    /// Assets in the trash, most recently taken first.
+    func trashPage(page: Int, size: Int) async throws -> AssetPage {
+        try await searchPage([
+            "withExif": true,
+            "trashedAfter": "1970-01-01T00:00:00.000Z",
+        ], page: page, size: size, withDeleted: true)
+    }
+
+    func restoreFromTrash(ids: [String]) async throws {
+        try await send("trash/restore/assets", method: "POST", body: ["ids": ids])
+    }
+
+    func restoreAllFromTrash() async throws {
+        try await send("trash/restore", method: "POST", body: nil)
+    }
+
+    func emptyTrash() async throws {
+        try await send("trash/empty", method: "POST", body: nil)
+    }
+
+    /// Skips the trash: the Assets are gone for good.
+    func deletePermanently(ids: [String]) async throws {
+        try await send("assets", method: "DELETE", body: ["ids": ids, "force": true])
+    }
+
+    /// A JSON request whose only result is its 2xx status.
+    func send(_ path: String, method: String, body: [String: Any]?) async throws {
+        var req = request(path)
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    /// Sets the capture date and/or location. `dateTimeOriginal` is ISO 8601 with
+    /// the UTC offset the photo was taken in, which Immich keeps as its time zone.
+    func updateAsset(id: String, dateTimeOriginal: String? = nil,
+                     latitude: Double? = nil, longitude: Double? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let dateTimeOriginal { body["dateTimeOriginal"] = dateTimeOriginal }
+        if let latitude, let longitude {
+            body["latitude"] = latitude
+            body["longitude"] = longitude
+        }
+        guard !body.isEmpty else { return }
+        try await send("assets/\(id)", method: "PATCH", body: body)
+    }
+
+    /// Turns the Asset by `degrees` clockwise through Immich's non-destructive
+    /// edits (servers with the edits API only), keeping any crop or mirror.
+    func rotate(id: String, by degrees: Int) async throws {
+        struct Edit: Codable { let action: String; let parameters: [String: Double] }
+        struct Edits: Decodable { let edits: [Edit] }
+        let (data, response) = try await session.data(for: request("assets/\(id)/edits"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        var edits = try JSONDecoder().decode(Edits.self, from: data).edits
+        let current = edits.first { $0.action == "rotate" }?.parameters["angle"] ?? 0
+        let angle = Self.normalizedAngle(Int(current) + degrees)
+        edits.removeAll { $0.action == "rotate" }
+        if angle != 0 { edits.append(Edit(action: "rotate", parameters: ["angle": Double(angle)])) }
+        if edits.isEmpty {
+            try await send("assets/\(id)/edits", method: "DELETE", body: nil)
+        } else {
+            try await send("assets/\(id)/edits", method: "PUT", body: [
+                "edits": edits.map { ["action": $0.action, "parameters": $0.parameters] },
+            ])
+        }
+    }
+
+    static func normalizedAngle(_ degrees: Int) -> Int { ((degrees % 360) + 360) % 360 }
+
+    /// Every geotagged Asset as a map point (GET /map/markers).
+    func mapMarkers() async throws -> [ImmichMapMarker] {
+        let (data, response) = try await session.data(for: request("map/markers"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichMapMarker].self, from: data)
+    }
+
+    func memories() async throws -> [ImmichMemory] {
+        let (data, response) = try await session.data(for: request("memories"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([ImmichMemory].self, from: data)
+    }
+
+    /// The Assets for `ids`, fetched concurrently, in the order given; missing ones are skipped.
+    func assets(ids: [String]) async throws -> [ImmichAsset] {
+        try await withThrowingTaskGroup(of: (Int, ImmichAsset?).self) { group in
+            var results = [ImmichAsset?](repeating: nil, count: ids.count)
+            var next = 0
+            func add() {
+                guard next < ids.count else { return }
+                let (index, id) = (next, ids[next])
+                next += 1
+                group.addTask { (index, try? await self.asset(id: id)) }
+            }
+            for _ in 0..<min(8, ids.count) { add() }
+            while let (index, asset) = try await group.next() {
+                results[index] = asset
+                add()
+            }
+            return results.compactMap { $0 }
+        }
+    }
+
+    func archivePage(page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "withExif": true,
+            "visibility": "archive",
+        ], page: page, size: size)
+    }
+
+    /// One page of POST /api/search/smart (CLIP search) results, best match first.
+    func smartSearch(query: String, page: Int, size: Int) async throws -> AssetPage {
+        return try await searchPage([
+            "query": query,
+            "withExif": true,
+            "visibility": "timeline",   // v3 defaults to any visibility; keep archived/hidden out
+        ], page: page, size: size, path: "search/smart", ordered: false)
+    }
+
+    // MARK: - Asset updates (need the optional `asset.update` key permission)
+
+    /// Whether the API key grants `permission`; nil when the server cannot say.
+    func keyHasPermission(_ permission: String) async -> Bool? {
+        struct Key: Decodable { let permissions: [String] }
+        guard let (data, response) = try? await session.data(for: request("api-keys/me")),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let key = try? JSONDecoder().decode(Key.self, from: data) else { return nil }
+        return key.permissions.contains(permission) || key.permissions.contains("all")
+    }
+
+    func updateAssets(ids: [String], isFavorite: Bool) async throws {
+        try await updateAssets(["ids": ids, "isFavorite": isFavorite])
+    }
+
+    /// `visibility` is "timeline" or "archive" (hidden and locked are not offered).
+    func updateAssets(ids: [String], visibility: String) async throws {
+        try await updateAssets(["ids": ids, "visibility": visibility])
+    }
+
+    private func updateAssets(_ body: [String: Any]) async throws {
+        var req = request("assets")
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
     // MARK: - Persons
 
     /// GET /api/people — returns only visible, named persons.
@@ -330,6 +532,15 @@ struct ImmichClient {
         let (data, _) = try await URLSession.shared.data(for: request("people"))
         let resp = try JSONDecoder().decode(ImmichPeopleResponse.self, from: data)
         return resp.people.filter { ($0.isHidden ?? false) == false && !($0.name ?? "").isEmpty }
+    }
+
+    /// The person's face crop (JPEG).
+    func personThumbnail(id: String) async throws -> Data {
+        let (data, response) = try await session.data(for: request("people/\(id)/thumbnail"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
     }
 
     /// One page of assets for a person via metadata search with a personIds filter.
@@ -369,22 +580,36 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// GET /api/search/cities — one recent Asset per city, carrying the city/country
+    /// in its EXIF; the Asset doubles as the city's cover image.
+    func citiesWithCover() async throws -> [ImmichAsset] {
+        let (data, response) = try await session.data(for: request("search/cities"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode([ImmichAsset].self, from: data)
+    }
+
     // MARK: - Private helpers
 
+    /// `ordered: false` for endpoints that rank results themselves (smart search).
     private func searchPage(_ baseBody: [String: Any],
-                            page: Int, size: Int) async throws -> AssetPage {
+                            page: Int, size: Int,
+                            path: String = "search/metadata",
+                            ordered: Bool = true,
+                            withDeleted: Bool = false) async throws -> AssetPage {
         guard page >= 1, (1...1000).contains(size) else {
             throw URLError(.badURL)
         }
 
-        var req = request("search/metadata")
+        var req = request(path)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body = baseBody
-        body["order"] = "desc"
+        if ordered { body["order"] = "desc" }
         body["size"] = size
         body["page"] = page
-        body["withDeleted"] = false
+        body["withDeleted"] = withDeleted
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let startedAt = Date()

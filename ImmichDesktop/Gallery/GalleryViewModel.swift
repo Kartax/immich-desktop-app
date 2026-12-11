@@ -1,25 +1,46 @@
 import Foundation
 import Observation
 
-/// Paged loader for the "All Photos" timeline. Unlike the File Provider path this
-/// never materializes the whole library: one page up front, more on demand while
-/// scrolling (`loadMoreIfNeeded`). "Jump to month" re-anchors paging with a
-/// `takenBefore` date, so no intervening pages are ever fetched.
+/// Paged loader for the gallery's Asset lists: the "All Photos" timeline, and the
+/// favorites, archive, album, person and place lists the sidebar switches between.
+/// Unlike the File Provider path this never materializes the whole library: one page
+/// up front, more on demand while scrolling (`loadMoreIfNeeded`). "Jump to month"
+/// re-anchors the timeline with a `takenBefore` date, so no intervening pages are fetched.
 @MainActor
 @Observable
 final class GalleryViewModel {
+    /// Which Assets are listed. Every source pages the same way, so selection,
+    /// deduplication and stale-load handling are shared.
+    enum Source: Hashable {
+        case timeline
+        case favorites
+        case archive
+        case trash
+        /// A fixed set, such as a memory or a map cluster, in the given order.
+        case assets(ids: [String])
+        case album(id: String)
+        case person(id: String)
+        case city(city: String, country: String)
+        /// Smart (CLIP) search results, best match first.
+        case search(query: String)
+
+        var isSearch: Bool {
+            if case .search = self { return true }
+            return false
+        }
+    }
+
     enum Phase {
         case notConfigured
         case loading
         case loaded
         case empty
         case error(String)
-    }
 
-    struct Section: Identifiable {
-        let id: String       // month key "2025-06", or "unknown"
-        let title: String    // "June 2025" / "Unknown Date"
-        var assets: [ImmichAsset]
+        var isError: Bool {
+            if case .error = self { return true }
+            return false
+        }
     }
 
     struct MonthEntry: Identifiable {
@@ -33,11 +54,27 @@ final class GalleryViewModel {
         let months: [MonthEntry]
     }
 
+    /// A favorite or archive change, applied to loaded Assets and sent to Immich.
+    enum AssetChange {
+        case favorite(Bool)
+        case archive(Bool)
+        /// Trash only: back to where the Assets were before deletion.
+        case restore
+        /// Trash only: deleted for good.
+        case deletePermanently
+        case removeFromAlbum(id: String)
+    }
+
     private(set) var phase: Phase = .loading
+    /// Whether the API key may change favorites and archive (`asset.update`);
+    /// nil when the server cannot say, in which case the actions stay enabled.
+    private(set) var canUpdateAssets: Bool?
+    private(set) var source: Source = .timeline
     /// Flat, newest-first list of everything loaded so far (drives detail prev/next).
     private(set) var assets: [ImmichAsset] = []
-    /// The same assets grouped by month for the grid's section headers.
-    private(set) var sections: [Section] = []
+    /// The same assets grouped by month and day for the grid's headers.
+    private var grouping = TimelineGrouping()
+    var sections: [TimelineMonth] { grouping.months }
     private(set) var isLoadingMore = false
     /// All months with photo counts (one cheap buckets call), for the jump menu.
     private(set) var yearGroups: [YearGroup] = []
@@ -62,7 +99,6 @@ final class GalleryViewModel {
     /// is near the end of the loaded data and the next page should be fetched.
     private var triggerIds = Set<String>()
     private var indexById: [String: Int] = [:]
-    private var sectionIndexByKey: [String: Int] = [:]
     private var client: ImmichClient?
     private var consumedUploadIDs = Set<String>()
     /// Bumped on every reset so in-flight page and bucket loads can detect they
@@ -98,10 +134,9 @@ final class GalleryViewModel {
         let survivors = assets.filter { !ids.contains($0.id) }
         assets = []
         pagingNeedsRepair = true
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         append(survivors, nextPage: 1)
         phase = assets.isEmpty ? .empty : .loaded
         yearGroups = []
@@ -114,10 +149,93 @@ final class GalleryViewModel {
         }
     }
 
+    /// Applies `change` to the loaded Assets at once, then sends it to Immich.
+    /// On failure the previous values come back and the error is rethrown. On
+    /// success, Assets that no longer belong in this list (archived out of the
+    /// timeline, unfavorited out of Favorites, …) leave it.
+    func apply(_ change: AssetChange, to ids: [String]) async throws {
+        guard let client, !ids.isEmpty else { return }
+        let previous = ids.compactMap { id in indexById[id].map { assets[$0] } }
+        setLocally(change, for: ids)
+        do {
+            switch change {
+            case .favorite(let value):
+                try await client.updateAssets(ids: ids, isFavorite: value)
+            case .archive(let value):
+                try await client.updateAssets(ids: ids, visibility: value ? "archive" : "timeline")
+            case .restore:
+                try await client.restoreFromTrash(ids: ids)
+            case .deletePermanently:
+                try await client.deletePermanently(ids: ids)
+            case .removeFromAlbum(let albumID):
+                try await client.removeAssets(ids: ids, fromAlbum: albumID)
+            }
+        } catch {
+            restoreLocally(previous)
+            throw error
+        }
+        if Self.removes(change, from: source) {
+            removeConfirmedAssets(ids.filter { indexById[$0] != nil })
+        }
+    }
+
+    /// Replaces a loaded Asset with the server's current copy after an edit.
+    func refresh(assetID: String) async {
+        guard let client, let i = indexById[assetID],
+              let fresh = try? await client.asset(id: assetID),
+              let j = indexById[assetID], j == i else { return }
+        assets[i] = fresh
+        regroup()
+    }
+
+    /// Whether Assets with `change` applied drop out of a list of `source`.
+    /// Album lists include archived Assets, so they keep them.
+    static func removes(_ change: AssetChange, from source: Source) -> Bool {
+        switch (change, source) {
+        case (.archive(let archived), .archive): return !archived
+        case (.archive(let archived), .timeline), (.archive(let archived), .favorites),
+             (.archive(let archived), .person), (.archive(let archived), .city),
+             (.archive(let archived), .search):
+            return archived
+        case (.favorite(let favorite), .favorites): return !favorite
+        case (.restore, .trash), (.deletePermanently, .trash): return true
+        case (.removeFromAlbum(let removed), .album(let shown)): return removed == shown
+        default: return false
+        }
+    }
+
+    private func setLocally(_ change: AssetChange, for ids: [String]) {
+        for id in ids {
+            guard let i = indexById[id] else { continue }
+            switch change {
+            case .favorite(let value): assets[i].isFavorite = value
+            case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
+            case .restore, .deletePermanently, .removeFromAlbum: break
+            }
+        }
+        regroup()
+    }
+
+    private func restoreLocally(_ previous: [ImmichAsset]) {
+        for asset in previous {
+            guard let i = indexById[asset.id] else { continue }
+            assets[i].isFavorite = asset.isFavorite
+            assets[i].visibility = asset.visibility
+        }
+        regroup()
+    }
+
+    /// The month/day groups hold copies of the Assets; rebuild them after edits.
+    private func regroup() {
+        grouping = TimelineGrouping()
+        for asset in assets { grouping.append(asset) }
+    }
+
     /// Merge exact completion metadata into the loaded date window, without
     /// fetching timeline pages or moving navigation. Offset repair stays lazy.
     func mergeUploadedAssets(_ uploaded: [ImmichAsset] = []) async {
-        guard let client, !pagingSuspended else { return }
+        // Uploads land in the timeline; other lists pick them up when reopened.
+        guard let client, !pagingSuspended, source == .timeline else { return }
         switch phase {
         case .loaded, .empty: await mergeCompletions(uploaded, client: client)
         default: return
@@ -149,10 +267,9 @@ final class GalleryViewModel {
             return lhs == rhs ? $0.id < $1.id : lhs > rhs
         }
         assets = []
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         append(ordered, nextPage: repairPage)
         phase = assets.isEmpty ? .empty : .loaded
         let buckets = try? await client.monthBuckets()
@@ -177,10 +294,13 @@ final class GalleryViewModel {
         // The buckets feed only the jump menu — fetched alongside page 1, and a
         // failure just leaves the menu empty instead of failing the gallery.
         async let buckets = client.monthBuckets()
+        async let updatePermission = client.keyHasPermission("asset.update")
         await loadFirstPage(forGeneration: loadGeneration)
         let groups = Self.groupBuckets((try? await buckets) ?? [])
+        let canUpdate = await updatePermission
         guard loadGeneration == generation else { return }
         yearGroups = groups
+        canUpdateAssets = canUpdate
         await mergeUploadedAssets()
     }
 
@@ -191,6 +311,17 @@ final class GalleryViewModel {
         let loadGeneration = resetList(
             to: month.map { ImmichClient.monthRange($0).before }
         )
+        source = .timeline
+        phase = .loading
+        await loadFirstPage(forGeneration: loadGeneration)
+    }
+
+    /// Lists another source from its first page. Loads still running for the
+    /// previous source are discarded.
+    func show(_ newSource: Source) async {
+        guard client != nil, newSource != source || phase.isError else { return }
+        let loadGeneration = resetList(to: nil)
+        source = newSource
         phase = .loading
         await loadFirstPage(forGeneration: loadGeneration)
     }
@@ -203,6 +334,7 @@ final class GalleryViewModel {
         isLoadingMore = true
         let gen = generation
         let anchor = anchor
+        let source = source
         Task {
             defer { if gen == generation { isLoadingMore = false } }
             guard let client else { return }
@@ -211,8 +343,8 @@ final class GalleryViewModel {
             // loaded rows. Continue until reaching new rows or the actual end.
             while let page = candidate, !pagingSuspended, gen == generation {
                 do {
-                    let result = try await client.assetsPage(
-                        page: page, size: Self.pageSize, takenBefore: anchor)
+                    let result = try await Self.fetchPage(
+                        page, from: source, anchor: anchor, client: client)
                     guard gen == generation else { return }
                     let previousCount = assets.count
                     append(result.assets, nextPage: result.nextPage)
@@ -226,6 +358,11 @@ final class GalleryViewModel {
     }
 
     func index(of asset: ImmichAsset) -> Int? { indexById[asset.id] }
+
+    /// Month key ("2025-06") of a loaded Asset, for the scrubber's position marker.
+    func monthKey(ofAssetID id: String) -> String? {
+        indexById[id].flatMap { TimelineGrouping.dayKey(for: assets[$0]) }.map { String($0.prefix(7)) }
+    }
 
     func isSelected(_ assetID: String) -> Bool {
         selectedAssetIDs.contains(assetID)
@@ -285,8 +422,7 @@ final class GalleryViewModel {
     private func loadFirstPage(forGeneration expectedGeneration: Int) async {
         guard expectedGeneration == generation, let client else { return }
         do {
-            let page = try await client.assetsPage(page: 1, size: Self.pageSize,
-                                                   takenBefore: anchor)
+            let page = try await Self.fetchPage(1, from: source, anchor: anchor, client: client)
             guard expectedGeneration == generation else { return }
             append(page.assets, nextPage: page.nextPage)
             phase = assets.isEmpty ? .empty : .loaded
@@ -294,6 +430,37 @@ final class GalleryViewModel {
             guard expectedGeneration == generation else { return }
             phase = .error(error.localizedDescription)
         }
+    }
+
+    private static func fetchPage(_ page: Int, from source: Source, anchor: String?,
+                                  client: ImmichClient) async throws -> (assets: [ImmichAsset], nextPage: Int?) {
+        let result: ImmichClient.AssetPage
+        switch source {
+        case .timeline:
+            // Exif carries the dimensions the justified rows need.
+            return try await client.assetsPage(page: page, size: pageSize, takenBefore: anchor, withExif: true)
+        case .favorites:
+            result = try await client.favoritesPage(page: page, size: pageSize)
+        case .archive:
+            result = try await client.archivePage(page: page, size: pageSize)
+        case .trash:
+            result = try await client.trashPage(page: page, size: pageSize)
+        case .assets(let ids):
+            let start = (page - 1) * pageSize
+            guard start < ids.count else { return ([], nil) }
+            let end = min(start + pageSize, ids.count)
+            let assets = try await client.assets(ids: Array(ids[start..<end]))
+            return (assets, end < ids.count ? page + 1 : nil)
+        case .album(let id):
+            result = try await client.assets(inAlbum: id, page: page, size: pageSize)
+        case .person(let id):
+            result = try await client.assets(forPerson: id, page: page, size: pageSize)
+        case .city(let city, let country):
+            result = try await client.assets(inCity: city, country: country, page: page, size: pageSize)
+        case .search(let query):
+            result = try await client.smartSearch(query: query, page: page, size: pageSize)
+        }
+        return (result.assets, result.nextPage)
     }
 
     @discardableResult
@@ -305,11 +472,10 @@ final class GalleryViewModel {
         pendingSelectionIDs = []
 
         assets = []
-        sections = []
+        grouping = TimelineGrouping()
         seenIds = []
         triggerIds = []
         indexById = [:]
-        sectionIndexByKey = [:]
         nextPage = 1
         isLoadingMore = false
         pagingNeedsRepair = false
@@ -327,13 +493,7 @@ final class GalleryViewModel {
                 selectedAssetIDs.insert(asset.id)
             }
             assets.append(asset)
-            let key = asset.fileCreatedAt.map { String($0.prefix(7)) } ?? "unknown"
-            if let i = sectionIndexByKey[key] {
-                sections[i].assets.append(asset)
-            } else {
-                sectionIndexByKey[key] = sections.count
-                sections.append(Section(id: key, title: Self.monthTitle(key), assets: [asset]))
-            }
+            grouping.append(asset)
         }
         triggerIds = Set(assets.suffix(Self.triggerWindow).map(\.id))
     }
@@ -359,24 +519,12 @@ final class GalleryViewModel {
         return f
     }()
 
-    private static let monthTitleFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.dateFormat = "MMMM yyyy"
-        return f
-    }()
-
     private static let monthNameFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US")
         f.dateFormat = "MMMM"
         return f
     }()
-
-    private static func monthTitle(_ key: String) -> String {
-        guard let date = monthKeyFormatter.date(from: key) else { return "Unknown Date" }
-        return monthTitleFormatter.string(from: date)
-    }
 
     private static func monthName(_ key: String) -> String {
         guard let date = monthKeyFormatter.date(from: key) else { return key }
