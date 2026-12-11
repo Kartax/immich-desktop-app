@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, explore, memories, map, albums, favorites, archive, trash
+    case photos, explore, memories, map, albums, sharedLinks, favorites, archive, trash
 
     var id: Self { self }
 
@@ -11,6 +11,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .photos: "Photos"
         case .explore: "Explore"
         case .albums: "Albums"
+        case .sharedLinks: "Shared Links"
         case .favorites: "Favorites"
         case .archive: "Archive"
         case .memories: "Memories"
@@ -24,6 +25,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .photos: "photo.on.rectangle"
         case .explore: "sparkle.magnifyingglass"
         case .albums: "rectangle.stack"
+        case .sharedLinks: "link"
         case .favorites: "heart"
         case .archive: "archivebox"
         case .memories: "clock.arrow.circlepath"
@@ -40,7 +42,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash
-        case .explore, .albums, .memories, .map: nil
+        case .explore, .albums, .sharedLinks, .memories, .map: nil
         }
     }
 }
@@ -55,6 +57,7 @@ struct GalleryCollection: Hashable {
 struct AlbumsGrid: View {
     let loader: ThumbnailLoader
     let onOpen: (GalleryCollection) -> Void
+    let onShare: (ShareRequest) -> Void
 
     @State private var albums: [ImmichAlbum]?
     @State private var failure: String?
@@ -93,6 +96,9 @@ struct AlbumsGrid: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Button("Share Link…") {
+                                    onShare(ShareRequest(target: .album(id: album.id), subject: "“\(album.albumName)”"))
+                                }
                                 Button("Rename…") {
                                     nameField = album.albumName
                                     renaming = album

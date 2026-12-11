@@ -87,7 +87,7 @@ final class ExternalEditor {
             let result = try await client.uploadFile(at: file, filename: original.originalFileName,
                                                      dateFallback: Self.captureDate(of: original))
             guard !result.alreadyExisted else {
-                throw EditError.rejected("Immich already has this exact file, so nothing was added.")
+                throw RequestRefused.rejected("Immich already has this exact file, so nothing was added.")
             }
             let edited = result.asset
             try await client.copyAssetMetadata(from: original.id, to: edited.id)
