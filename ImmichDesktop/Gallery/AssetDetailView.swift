@@ -28,6 +28,7 @@ struct AssetDetailView: View {
     let externalEditor: ExternalEditor
     /// After an edited copy from another app was added to Immich.
     let onExternalSaved: (ImmichAsset) -> Void
+    let onShare: (ImmichAsset) -> Void
     let onClose: () -> Void
 
     @State private var slideshow = false
@@ -226,6 +227,15 @@ struct AssetDetailView: View {
             .disabled(!canDownload)
             .accessibilityLabel("Download \(asset.originalFileName)")
             .help("Download this Asset")
+
+            Button {
+                onShare(asset)
+            } label: {
+                Image(systemName: "link")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Share Link")
+            .help("Share a link to this Asset")
 
             if showDelete {
                 Button {

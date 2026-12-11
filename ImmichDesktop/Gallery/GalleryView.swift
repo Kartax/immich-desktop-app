@@ -14,6 +14,7 @@ struct GalleryView: View {
     @State private var model: GalleryViewModel
     @State private var loader = ThumbnailLoader()
     @State private var externalEditor = ExternalEditor()
+    @State private var shareRequest: ShareRequest?
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
     /// The keyboard cursor in the grid: arrow keys move it, Space or Return opens it.
@@ -150,6 +151,11 @@ struct GalleryView: View {
         .onChange(of: downloadBatch.result) { _, _ in
             restoreRetryableSelection()
         }
+        .sheet(item: $shareRequest) { request in
+            if let client = loader.client {
+                ShareLinkSheet(request: request, client: client) { shareRequest = nil }
+            }
+        }
         .alert("Couldn't Update Assets", isPresented: Binding(
             get: { updateError != nil }, set: { if !$0 { updateError = nil } })) {
             Button("OK") {}
@@ -176,7 +182,7 @@ struct GalleryView: View {
     private var detail: some View {
         switch (section, collection) {
         case (.albums, nil):
-            AlbumsGrid(loader: loader, onOpen: open)
+            AlbumsGrid(loader: loader, onOpen: open, onShare: { shareRequest = $0 })
         case (.explore, nil):
             ExploreView(loader: loader, onOpen: open)
         case (.people, nil):
@@ -187,6 +193,8 @@ struct GalleryView: View {
             PhotoMapView(loader: loader, onOpen: open)
         case (.duplicates, nil):
             DuplicatesView(loader: loader, deletionBatch: deletionBatch)
+        case (.sharedLinks, nil):
+            SharedLinksView(loader: loader)
         default:
             assetBrowser
                 // Fill the pane so the header stays on top while the list loads.
@@ -218,6 +226,12 @@ struct GalleryView: View {
                 .font(.title2.weight(.semibold))
                 .lineLimit(1)
             Spacer()
+            if case .album(let albumID) = collection.source {
+                Button("Share Link…", systemImage: "link") {
+                    shareRequest = ShareRequest(target: .album(id: albumID), subject: "“\(collection.title)”")
+                }
+                .buttonStyle(.borderless)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -399,6 +413,9 @@ struct GalleryView: View {
                     onEdited: { asset in Task { await model.refresh(assetID: asset.id) } },
                     externalEditor: externalEditor,
                     onExternalSaved: { edited in Task { await model.mergeUploadedAssets([edited]) } },
+                    onShare: { asset in
+                        shareRequest = ShareRequest(target: .assets(ids: [asset.id]), subject: asset.originalFileName)
+                    },
                     onClose: { selectedIndex = nil }
                 )
             }
@@ -818,6 +835,16 @@ struct GalleryView: View {
             .accessibilityLabel(unarchive ? "Unarchive selected Assets" : "Archive selected Assets")
             .help((unarchive ? "Unarchive selected Assets" : "Archive selected Assets") + updateHelpSuffix)
             addToAlbumMenu
+            Button {
+                shareRequest = ShareRequest(target: .assets(ids: selected.map(\.id)),
+                                            subject: selected.count == 1 ? selected[0].originalFileName : "\(selected.count) photos")
+            } label: {
+                Image(systemName: "link")
+            }
+            .buttonStyle(.plain)
+            .disabled(selected.isEmpty || operationRunning || actionPending)
+            .accessibilityLabel("Share a link to the selected Assets")
+            .help("Share Link")
             if case .album(let albumID) = model.source {
                 Button {
                     apply(.removeFromAlbum(id: albumID), to: selected)

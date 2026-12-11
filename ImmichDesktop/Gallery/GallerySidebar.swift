@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, explore, people, memories, map, albums, favorites, archive, duplicates, trash
+    case photos, explore, people, memories, map, albums, sharedLinks, favorites, archive, duplicates, trash
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .explore: "Explore"
         case .people: "People"
         case .albums: "Albums"
+        case .sharedLinks: "Shared Links"
         case .favorites: "Favorites"
         case .archive: "Archive"
         case .memories: "Memories"
@@ -27,6 +28,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .explore: "sparkle.magnifyingglass"
         case .people: "person.2"
         case .albums: "rectangle.stack"
+        case .sharedLinks: "link"
         case .favorites: "heart"
         case .archive: "archivebox"
         case .memories: "clock.arrow.circlepath"
@@ -44,7 +46,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash
-        case .explore, .people, .albums, .memories, .map, .duplicates: nil
+        case .explore, .people, .albums, .sharedLinks, .memories, .map, .duplicates: nil
         }
     }
 }
@@ -59,6 +61,7 @@ struct GalleryCollection: Hashable {
 struct AlbumsGrid: View {
     let loader: ThumbnailLoader
     let onOpen: (GalleryCollection) -> Void
+    let onShare: (ShareRequest) -> Void
 
     @State private var albums: [ImmichAlbum]?
     @State private var failure: String?
@@ -97,6 +100,9 @@ struct AlbumsGrid: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Button("Share Link…") {
+                                    onShare(ShareRequest(target: .album(id: album.id), subject: "“\(album.albumName)”"))
+                                }
                                 Button("Rename…") {
                                     nameField = album.albumName
                                     renaming = album

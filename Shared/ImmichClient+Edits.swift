@@ -51,7 +51,7 @@ struct CropRect: Equatable {
     var x: Int, y: Int, width: Int, height: Int
 }
 
-enum EditError: Error, LocalizedError {
+enum RequestRefused: Error, LocalizedError {
     case rejected(String)
     var errorDescription: String? {
         switch self { case .rejected(let message): return message }
@@ -197,8 +197,9 @@ extension ImmichClient {
                                       body: try JSONSerialization.data(withJSONObject: ["assetIds": assetIDs]))
     }
 
-    /// Like `send`, but a refusal carries the server's own message.
-    private func sendReportingErrors(_ path: String, method: String, body: Data?) async throws {
+    /// Like `send`, but returns the body and a refusal carries the server's own message.
+    @discardableResult
+    func sendReportingErrors(_ path: String, method: String, body: Data?) async throws -> Data {
         var req = request(path)
         req.httpMethod = method
         if let body {
@@ -207,9 +208,9 @@ extension ImmichClient {
         }
         let (data, response) = try await session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard !(200...299).contains(code) else { return }
+        guard !(200...299).contains(code) else { return data }
         struct ServerError: Decodable { let message: String? }
         let message = (try? JSONDecoder().decode(ServerError.self, from: data))?.message
-        throw EditError.rejected("The server refused the change (HTTP \(code))" + (message.map { ": \($0)" } ?? "."))
+        throw RequestRefused.rejected("The server refused it (HTTP \(code))" + (message.map { ": \($0)" } ?? "."))
     }
 }

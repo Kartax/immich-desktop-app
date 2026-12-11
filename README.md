@@ -262,6 +262,16 @@ Immich**: the edited file is uploaded as a new photo with the original's albums,
 favorite, shared links and caption, stacked on top of the original, which stays
 unchanged. Needs the key's `asset.upload`, `asset.copy` and `stack.create` permissions.
 
+### Share links
+
+**Share Link** (the link button in the viewer and the selection bar, an album's
+right-click menu, or an open album's header) makes a public Immich link that anyone can
+open without an account. Choose an expiry, an optional password and description, and
+whether visitors may download and see metadata; the link is copied right away.
+**Shared Links** in the sidebar lists every link with Copy, Open and Revoke. Links use
+the server's External Domain setting when set. Needs the key's `sharedLink.create`,
+`sharedLink.read` and `sharedLink.delete` permissions.
+
 ### Spotlight
 
 With **Show photos in Spotlight** on (Settings), the library's people, places, dates,
