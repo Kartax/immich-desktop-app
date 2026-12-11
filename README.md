@@ -248,6 +248,20 @@ offers to merge the two. Right-click a person to rename, merge into someone else
 hide them. Needs the key's `person.read`, `person.statistics` and `person.update`
 permissions (`person.merge` for merging).
 
+### Editing
+
+In the photo viewer, **Crop** draws a crop on the original, freeform or at a fixed
+aspect ratio. Like rotating, it is one of Immich's non-destructive edits: the original
+file is kept and the crop can be changed or reset later. Immich can't crop Live Photos,
+GIFs or SVGs. Needs a server with photo editing (v2.5 or later) and the key's
+`asset.edit.create` permission.
+
+**Edit With** opens the original in another app (Preview, Pixelmator, Photoshop, …)
+from a temporary folder in Pictures. Save there, come back, and choose **Save to
+Immich**: the edited file is uploaded as a new photo with the original's albums,
+favorite, shared links and caption, stacked on top of the original, which stays
+unchanged. Needs the key's `asset.upload`, `asset.copy` and `stack.create` permissions.
+
 ### Spotlight
 
 With **Show photos in Spotlight** on (Settings), the library's people, places, dates,
