@@ -310,6 +310,16 @@ earlier years (falling back to favorites when there are none), **Favorites** or
 **Recent** photos, chosen by editing the widget. Clicking a photo opens it in the
 gallery. The widget uses the app's saved server connection.
 
+### Describing photos with Apple Intelligence
+
+On macOS 27 or later, select Assets in the gallery and click **Describe** (the
+photo-with-text button) to write a short description of each into Immich, where it
+shows in the Info panel and helps search find the photo. Apple's on-device model writes
+the descriptions from the server's preview image, so nothing leaves the Mac and no API
+key is needed; Apple Intelligence must be turned on. Assets that already have a
+description are skipped, so text written by hand is never replaced. The button needs
+the API key's `asset.update` permission and is hidden on older macOS.
+
 ### Shortcuts
 
 The app adds actions to the Shortcuts app (and Spotlight and Siri), using the app's

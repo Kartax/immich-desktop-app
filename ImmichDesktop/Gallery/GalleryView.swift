@@ -14,6 +14,7 @@ struct GalleryView: View {
     @State private var model: GalleryViewModel
     @State private var loader = ThumbnailLoader()
     @State private var externalEditor = ExternalEditor()
+    @State private var captionBatch = CaptionBatch()
     @State private var shareRequest: ShareRequest?
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
@@ -89,6 +90,7 @@ struct GalleryView: View {
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 copyResultBanner
+                captionResultBanner
                 downloadResultBanner
                 deletionResultBanner
                 uploadResultBanner
@@ -662,6 +664,12 @@ struct GalleryView: View {
                 Button("Cancel") { copyBatch.cancel() }
                     .buttonStyle(.plain)
                     .help("Cancel copy preparation")
+            } else if captionBatch.isRunning {
+                Text(captionBatch.progressText)
+                    .monospacedDigit()
+                Button("Stop") { captionBatch.cancel() }
+                    .buttonStyle(.plain)
+                    .help("Stop after the current Asset")
             } else if uploadBatch.isRunning {
                 Text(uploadBatch.summary).lineLimit(1)
                 Button("Stop") { uploadBatch.cancel() }.buttonStyle(.plain)
@@ -845,6 +853,7 @@ struct GalleryView: View {
             .disabled(selected.isEmpty || operationRunning || actionPending)
             .accessibilityLabel("Share a link to the selected Assets")
             .help("Share Link")
+            describeButton(selected, updateHelpSuffix: updateHelpSuffix)
             if case .album(let albumID) = model.source {
                 Button {
                     apply(.removeFromAlbum(id: albumID), to: selected)
@@ -895,6 +904,54 @@ struct GalleryView: View {
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
         .fixedSize()
+    }
+
+    /// Hidden before macOS 27, whose on-device model is the first to read images.
+    @ViewBuilder
+    private func describeButton(_ selected: [ImmichAsset], updateHelpSuffix: String) -> some View {
+        let status = OnDeviceCaptioner.status
+        if status != .unsupportedOS {
+            Button {
+                startCaptioning(selected)
+            } label: {
+                Image(systemName: "text.below.photo")
+            }
+            .buttonStyle(.plain)
+            .disabled(status != .available || !canUpdateAssets || !operationsIdle)
+            .accessibilityLabel("Describe selected Assets with Apple Intelligence")
+            .help(describeHelp(status) + updateHelpSuffix)
+        }
+    }
+
+    private func describeHelp(_ status: OnDeviceCaptioner.Status) -> String {
+        if case .unavailable(let reason) = status { return "Describe with Apple Intelligence: \(reason)" }
+        return "Describe with Apple Intelligence (skips Assets that already have a description)"
+    }
+
+    private func startCaptioning(_ assets: [ImmichAsset]) {
+        guard canUpdateAssets, operationsIdle else { return }
+        if captionBatch.start(assets: assets) { model.clearSelection() }
+    }
+
+    @ViewBuilder
+    private var captionResultBanner: some View {
+        if captionBatch.hasResult {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(captionBatch.summary).font(.headline)
+                if !captionBatch.failures.isEmpty {
+                    resultSection(title: "Failed") {
+                        ForEach(captionBatch.failures) { failure in
+                            Text("\(failure.fileName): \(failure.message)")
+                        }
+                    }
+                }
+                Button("Dismiss") { captionBatch.dismissResult() }
+            }
+            .frame(maxWidth: 620, alignment: .leading)
+            .padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(12)
+        }
     }
 
     private var canUpdateAssets: Bool {
@@ -949,11 +1006,11 @@ struct GalleryView: View {
     }
 
     private var operationRunning: Bool {
-        copyBatch.isRunning || downloadBatch.phase == .running || deletionBatch.phase == .running || uploadBatch.isRunning
+        copyBatch.isRunning || captionBatch.isRunning || downloadBatch.phase == .running || deletionBatch.phase == .running || uploadBatch.isRunning
     }
 
     private var operationsIdle: Bool {
-        canStartOperation() && !copyBatch.isRunning && downloadBatch.phase == .idle && deletionBatch.phase == .idle && !uploadBatch.isRunning
+        canStartOperation() && !copyBatch.isRunning && !captionBatch.isRunning && downloadBatch.phase == .idle && deletionBatch.phase == .idle && !uploadBatch.isRunning
     }
 
     @ViewBuilder
