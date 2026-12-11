@@ -46,6 +46,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, 
 
     private func loadItem(_ identifier: NSFileProviderItemIdentifier,
                           client: ImmichClient, cache: AssetMetadataCache) async throws -> FileProviderItem {
+        // Trash is unsupported; resolving it to the root makes fileproviderd
+        // throttle its disk import, which also stalls background downloads.
+        if identifier == .trashContainer { throw NSFileProviderError(.noSuchItem) }
         let id = ItemID(identifier)
         switch id.kind {
         case .root: return .root
