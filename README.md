@@ -158,6 +158,68 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+### Reviewing duplicates
+
+**Duplicates** in the gallery sidebar lists the sets Immich's duplicate detection found,
+side by side with resolution, file size and date. Click a copy to keep or discard it,
+then **Keep Checked, Trash Others**, or **Not Duplicates** to keep every copy.
+
+- **Same Shot** sets have every file captured at the same second: copies of one photo,
+  such as a Google Takeout or Photos copy of something already uploaded. Only these can
+  be resolved in bulk with **Keep Best Copy in All…**.
+- **Similar** sets are pictures Immich thinks look alike (bursts, consecutive
+  screenshots). They are often different photos, so they are resolved one at a time.
+
+The checked copy defaults to Immich's suggestion, else the largest file, and a favorite
+is always kept. Immich synchronizes metadata across the set when it resolves it.
+Removing copies needs **Allow deletions** and the key's
+`duplicate.read`, `duplicate.delete` and `asset.delete` permissions; copies go to the
+server's trash, or are deleted if its trash is off.
+
+### People
+
+**People** lists everyone Immich's face recognition found, as Named, Unnamed and
+Hidden. Type a name under an unnamed face and press Return; a name that already exists
+offers to merge the two. Right-click a person to rename, merge into someone else, or
+hide them. Needs the key's `person.read`, `person.statistics` and `person.update`
+permissions (`person.merge` for merging).
+
+### Tags
+
+**Tags** in the gallery sidebar lists the library's Immich tags as an outline: a tag
+named `Trips/Utah` sits inside `Trips`, and opening a tag shows its photos together with
+those of the tags inside it. To tag photos, select them and pick a tag from the tag
+button in the selection bar, or choose **New Tag…** and type a name (`Parent/Child`
+creates the parent too). Inside a tag, the tag-with-slash button removes that tag from
+the selected photos. Right-click a tag for **New Tag Inside…** and **Delete Tag…**
+(which also deletes the tags inside it; the photos stay). A photo's tags show in its
+Info panel. Tagging needs the API key's `tag.read`, `tag.create`, `tag.asset` and
+`tag.delete` permissions.
+
+### Recently Added
+
+**Recently Added** in the gallery sidebar lists everything uploaded to Immich in the last
+30 days, whenever it was taken, grouped by the date taken like **Photos** (Immich's search
+can only order by date taken). Archived uploads appear under **Archive** only.
+
+### Videos and Live Photos
+
+Under **Media Types** in the gallery sidebar, **Videos** and **Live Photos** list just those
+Assets, newest taken first. Immich's search cannot tell screenshots, selfies or panoramas
+apart, so those are not offered.
+
+### Locked Folder
+
+**Locked Folder** in the gallery sidebar opens Immich's locked folder. Immich shows it
+only to a signed-in session unlocked with the account's PIN, never to API keys, so the
+first visit asks for your Immich email and password; the session token is kept in the
+Keychain and the password is not stored. Enter the PIN to see the locked photos;
+double-click one to view it, or select some and click **Move Out of Locked Folder**.
+While the folder is unlocked, the lock button in the gallery's selection bar moves
+selected photos into it. **Lock** signs the session out; otherwise Immich locks the folder
+again after 15 minutes without use. Set the PIN in Immich's web app first. Locked photos
+are fetched without the gallery's thumbnail disk cache.
+
 ## Project layout
 
 | Path | Purpose |
@@ -180,8 +242,9 @@ which is unreliable for App Groups on macOS.
    permissions: `album.read`, `asset.read`, `asset.download`, `asset.view` — all four
    (`asset.view` gates the thumbnail endpoint, so grid previews need it) — plus
    `person.read` for the Persons view.
-   Optionally grant **`asset.upload`** for uploads and **`asset.delete`** for gallery
-   deletion; existing read-only keys remain valid for browsing and downloading.
+   Optionally grant **`asset.upload`** for uploads, **`asset.delete`** for gallery
+   deletion and **`asset.update`** for favoriting and archiving in the gallery;
+   existing read-only keys remain valid for browsing and downloading.
    No additional key-management permission is required. Upload requests adapt the
    required multipart fields to pre-v3 and v3 servers; checksum checks use `asset.upload`.
 
