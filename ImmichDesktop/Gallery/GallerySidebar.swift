@@ -2,7 +2,11 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, recentlyAdded, explore, people, memories, map, albums, tags, sharedLinks, favorites, archive, duplicates, trash
+    case photos, recentlyAdded, explore, people, memories, map, albums, tags, sharedLinks, favorites, archive, duplicates, trash, videos, livePhotos
+
+    /// Listed under a "Media Types" heading, as in Photos.
+    static let mediaTypes: [Self] = [.videos, .livePhotos]
+    static var library: [Self] { allCases.filter { !mediaTypes.contains($0) } }
 
     var id: Self { self }
 
@@ -10,6 +14,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .photos: "Photos"
         case .recentlyAdded: "Recently Added"
+        case .videos: "Videos"
+        case .livePhotos: "Live Photos"
         case .explore: "Explore"
         case .people: "People"
         case .albums: "Albums"
@@ -28,6 +34,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .photos: "photo.on.rectangle"
         case .recentlyAdded: "clock.badge.plus"
+        case .videos: "video"
+        case .livePhotos: "livephoto"
         case .explore: "sparkle.magnifyingglass"
         case .people: "person.2"
         case .albums: "rectangle.stack"
@@ -48,6 +56,8 @@ enum GallerySection: String, CaseIterable, Identifiable {
         switch self {
         case .photos: .timeline
         case .recentlyAdded: .recentlyAdded
+        case .videos: .mediaType(.video)
+        case .livePhotos: .mediaType(.livePhoto)
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash

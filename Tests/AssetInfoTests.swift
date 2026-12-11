@@ -79,6 +79,8 @@ final class AssetChangeTests: XCTestCase {
         XCTAssertTrue(Model.removes(.archive(true), from: .favorites))
         XCTAssertTrue(Model.removes(.archive(true), from: .recentlyAdded))
         XCTAssertFalse(Model.removes(.favorite(false), from: .recentlyAdded))
+        XCTAssertTrue(Model.removes(.archive(true), from: .mediaType(.video)))
+        XCTAssertFalse(Model.removes(.favorite(false), from: .mediaType(.livePhoto)))
         XCTAssertTrue(Model.removes(.archive(true), from: .search(query: "car")))
         XCTAssertFalse(Model.removes(.archive(true), from: .album(id: "x")))
         XCTAssertFalse(Model.removes(.archive(true), from: .archive))

@@ -316,6 +316,12 @@ gallery. The widget uses the app's saved server connection.
 30 days, whenever it was taken, grouped by the date taken like **Photos** (Immich's search
 can only order by date taken). Archived uploads appear under **Archive** only.
 
+### Videos and Live Photos
+
+Under **Media Types** in the gallery sidebar, **Videos** and **Live Photos** list just those
+Assets, newest taken first. Immich's search cannot tell screenshots, selfies or panoramas
+apart, so those are not offered.
+
 ### Tags
 
 **Tags** in the gallery sidebar lists the library's Immich tags as an outline: a tag

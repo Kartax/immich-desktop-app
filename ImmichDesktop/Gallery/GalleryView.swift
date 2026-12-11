@@ -64,8 +64,15 @@ struct GalleryView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(GallerySection.allCases, selection: $section) { item in
-                Label(item.title, systemImage: item.symbol).tag(item)
+            List(selection: $section) {
+                ForEach(GallerySection.library) { item in
+                    Label(item.title, systemImage: item.symbol).tag(item)
+                }
+                Section("Media Types") {
+                    ForEach(GallerySection.mediaTypes) { item in
+                        Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
             // Switching lists resets the loaded Assets that running operations
