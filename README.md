@@ -283,6 +283,14 @@ and size; location can be removed from `.mov`, `.mp4` and `.m4v`. A file whose
 location can't be removed (a RAW original kept as RAW, for example) is reported as a
 failure rather than exported with its location. The last choices are remembered.
 
+### Desktop widget
+
+Add **Immich Photos** from the widget gallery (right-click the desktop, **Edit
+Widgets…**). It shows a new photo every 30 minutes, with **Memories** from this day in
+earlier years (falling back to favorites when there are none), **Favorites** or
+**Recent** photos, chosen by editing the widget. Clicking a photo opens it in the
+gallery. The widget uses the app's saved server connection.
+
 ### Shortcuts
 
 The app adds actions to the Shortcuts app (and Spotlight and Siri), using the app's
@@ -396,6 +404,7 @@ the app's settings through the App Group entitlement.
 | `FileProviderExt/` | File Provider extension (`NSFileProviderReplicatedExtension` + `NSFileProviderThumbnailing`) |
 | `Shared/` | Immich API client, models, shared config |
 | `ImmichMCP/` | Bundled MCP server (`immich-mcp`) for AI tools |
+| `ImmichWidget/` | WidgetKit extension: the Immich Photos desktop widget |
 | `project.yml` | XcodeGen project definition |
 
 Config is shared between the app and the extension via a JSON file in the App Group

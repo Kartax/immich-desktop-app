@@ -54,7 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return true
     }
 
-    /// Opens the gallery on one Asset; used by Spotlight results and Shortcuts.
+    /// A tapped widget photo opens it in the gallery.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.lazy.compactMap(WidgetPhotos.assetID(from:)).first else { return }
+        showAsset(id: id)
+    }
+
+    /// Opens the gallery on one Asset; used by Spotlight results, Shortcuts and the widget.
     func showAsset(id: String) {
         GalleryOpenRequest.pendingAssetID = id
         showGallery()

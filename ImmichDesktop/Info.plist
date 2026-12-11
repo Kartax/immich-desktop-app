@@ -6,6 +6,17 @@
     <string>$(PRODUCT_NAME)</string>
     <key>CFBundleDisplayName</key>
     <string>Immich Desktop</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Immich Desktop photo</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>immichdesktop</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleIdentifier</key>
     <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundlePackageType</key>

@@ -44,6 +44,8 @@ targets:
         embed: true
       - target: ShareExt
         embed: true
+      - target: ImmichWidget
+        embed: true
       - target: ImmichMCP
         embed: true
         codeSign: true
@@ -61,6 +63,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.kartax.ImmichDesktop.FileProvider
         INFOPLIST_FILE: FileProviderExt/Info.plist
         CODE_SIGN_ENTITLEMENTS: FileProviderExt/FileProviderExt.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+
+  ImmichWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - ImmichWidget
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.kartax.ImmichDesktop.Widget
+        INFOPLIST_FILE: ImmichWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ImmichWidget/ImmichWidget.entitlements
         GENERATE_INFOPLIST_FILE: NO
 
   ShareExt:
