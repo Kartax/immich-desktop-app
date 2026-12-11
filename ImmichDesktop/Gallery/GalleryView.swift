@@ -13,6 +13,7 @@ struct GalleryView: View {
 
     @State private var model: GalleryViewModel
     @State private var loader = ThumbnailLoader()
+    @State private var externalEditor = ExternalEditor()
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
     /// The keyboard cursor in the grid: arrow keys move it, Space or Return opens it.
@@ -375,6 +376,8 @@ struct GalleryView: View {
                     onDelete: { confirmDeletion(assets: [$0]) },
                     onChange: { apply($0, to: [$1]) },
                     onEdited: { asset in Task { await model.refresh(assetID: asset.id) } },
+                    externalEditor: externalEditor,
+                    onExternalSaved: { edited in Task { await model.mergeUploadedAssets([edited]) } },
                     onClose: { selectedIndex = nil }
                 )
             }

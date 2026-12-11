@@ -60,7 +60,7 @@ struct ImmichClient {
                   configurationVersion: connection.configurationVersion)
     }
 
-    private func request(_ path: String) -> URLRequest {
+    func request(_ path: String) -> URLRequest {
         let url = URL(string: baseURL.absoluteString + "/" + path)!
         var req = URLRequest(url: url)
         req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -308,9 +308,11 @@ struct ImmichClient {
         return data
     }
 
-    /// Also the key under which a caching session stores the thumbnail.
+    /// Also the key under which a caching session stores the thumbnail. Immich
+    /// serves the unedited image unless asked for the edited one; servers without
+    /// photo editing ignore the parameter.
     func thumbnailRequest(id: String, size: ThumbnailSize) -> URLRequest {
-        request("assets/\(id)/thumbnail?size=\(size.rawValue)")
+        request("assets/\(id)/thumbnail?size=\(size.rawValue)&edited=true")
     }
 
     /// URL + auth header for streaming a video with AVPlayer (the server transcodes
@@ -411,8 +413,10 @@ struct ImmichClient {
     /// Sets the capture date and/or location. `dateTimeOriginal` is ISO 8601 with
     /// the UTC offset the photo was taken in, which Immich keeps as its time zone.
     func updateAsset(id: String, dateTimeOriginal: String? = nil,
-                     latitude: Double? = nil, longitude: Double? = nil) async throws {
+                     latitude: Double? = nil, longitude: Double? = nil,
+                     description: String? = nil) async throws {
         var body: [String: Any] = [:]
+        if let description { body["description"] = description }
         if let dateTimeOriginal { body["dateTimeOriginal"] = dateTimeOriginal }
         if let latitude, let longitude {
             body["latitude"] = latitude
@@ -420,27 +424,6 @@ struct ImmichClient {
         }
         guard !body.isEmpty else { return }
         try await send("assets/\(id)", method: "PATCH", body: body)
-    }
-
-    /// Turns the Asset by `degrees` clockwise through Immich's non-destructive
-    /// edits (servers with the edits API only), keeping any crop or mirror.
-    func rotate(id: String, by degrees: Int) async throws {
-        struct Edit: Codable { let action: String; let parameters: [String: Double] }
-        struct Edits: Decodable { let edits: [Edit] }
-        let (data, response) = try await session.data(for: request("assets/\(id)/edits"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        var edits = try JSONDecoder().decode(Edits.self, from: data).edits
-        let current = edits.first { $0.action == "rotate" }?.parameters["angle"] ?? 0
-        let angle = Self.normalizedAngle(Int(current) + degrees)
-        edits.removeAll { $0.action == "rotate" }
-        if angle != 0 { edits.append(Edit(action: "rotate", parameters: ["angle": Double(angle)])) }
-        if edits.isEmpty {
-            try await send("assets/\(id)/edits", method: "DELETE", body: nil)
-        } else {
-            try await send("assets/\(id)/edits", method: "PUT", body: [
-                "edits": edits.map { ["action": $0.action, "parameters": $0.parameters] },
-            ])
-        }
     }
 
     static func normalizedAngle(_ degrees: Int) -> Int { ((degrees % 360) + 360) % 360 }

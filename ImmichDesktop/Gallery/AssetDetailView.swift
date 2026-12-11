@@ -25,6 +25,9 @@ struct AssetDetailView: View {
     let onChange: (GalleryViewModel.AssetChange, ImmichAsset) -> Void
     /// After a rotation or a date/location edit on the server.
     let onEdited: (ImmichAsset) -> Void
+    let externalEditor: ExternalEditor
+    /// After an edited copy from another app was added to Immich.
+    let onExternalSaved: (ImmichAsset) -> Void
     let onClose: () -> Void
 
     @State private var slideshow = false
@@ -32,6 +35,7 @@ struct AssetDetailView: View {
     @State private var editing = false
     @State private var editError: String?
     @State private var rotating = false
+    @State private var cropping = false
     /// Bumped to reload the image once Immich has rendered an edit.
     @State private var revision = 0
 
@@ -45,6 +49,11 @@ struct AssetDetailView: View {
     private var isVideo: Bool { asset.type == "VIDEO" }
     private var isFavorite: Bool { asset.isFavorite == true }
     private var isArchived: Bool { asset.visibility == "archive" }
+    /// Immich edits stills only, and not Live Photos, GIFs or SVGs.
+    private var isEditable: Bool {
+        let ext = (asset.originalFileName as NSString).pathExtension.lowercased()
+        return asset.type == "IMAGE" && asset.livePhotoVideoId == nil && ext != "gif" && ext != "svg"
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -89,6 +98,16 @@ struct AssetDetailView: View {
                 save(date: date, location: location)
             } onCancel: { editing = false }
         }
+        .sheet(isPresented: $cropping) {
+            if let client = loader.client {
+                let target = asset
+                CropSheet(asset: target, client: client) {
+                    cropping = false
+                    onEdited(target)
+                    Task { await reloadAfterEdit(target) }
+                } onCancel: { cropping = false }
+            }
+        }
         .alert("Couldn't Edit", isPresented: Binding(
             get: { editError != nil }, set: { if !$0 { editError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -131,13 +150,18 @@ struct AssetDetailView: View {
             detailActions
         }
         .overlay(alignment: .bottom) {
-            Text(asset.originalFileName)
-                .font(.caption)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(10)
+            VStack(spacing: 8) {
+                if let session = externalEditor.session(for: asset.id) {
+                    externalEditBanner(session)
+                }
+                Text(asset.originalFileName)
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .padding(10)
         }
     }
 
@@ -237,6 +261,18 @@ struct AssetDetailView: View {
                 .disabled(!canUpdate || rotating)
                 .accessibilityLabel("Rotate left")
                 .help("Rotate left (R rotates right)" + updateHelpSuffix)
+
+                Button {
+                    cropping = true
+                } label: {
+                    Image(systemName: "crop")
+                }
+                .buttonStyle(.plain)
+                .disabled(!canUpdate || !isEditable)
+                .accessibilityLabel("Crop")
+                .help(isEditable ? "Crop" + updateHelpSuffix : "Immich can't crop Live Photos, GIFs or SVGs")
+
+                editWithMenu
             }
 
             Button {
@@ -277,6 +313,86 @@ struct AssetDetailView: View {
         .padding(12)
     }
 
+
+    private var editWithMenu: some View {
+        let editors = ExternalEditor.editors(for: asset)
+        return Menu {
+            ForEach(editors, id: \.self) { app in
+                Button {
+                    startExternalEdit(in: app)
+                } label: {
+                    Label {
+                        Text(ExternalEditor.displayName(of: app))
+                    } icon: {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                    }
+                }
+            }
+            if !editors.isEmpty { Divider() }
+            Button("Other App…") { chooseExternalEditor() }
+        } label: {
+            Image(systemName: "slider.horizontal.below.square.and.square.filled")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(loader.client == nil || externalEditor.session(for: asset.id)?.state == .saving)
+        .accessibilityLabel("Edit With")
+        .help("Edit a copy in another app; saving adds it over the original in a stack")
+    }
+
+    private func externalEditBanner(_ session: ExternalEditor.Session) -> some View {
+        HStack(spacing: 10) {
+            switch session.state {
+            case .downloading:
+                ProgressView().controlSize(.small)
+                Text("Opening in \(session.appName)…")
+            case .editing:
+                Text(session.changed
+                     ? "Edited in \(session.appName). Add the edited copy to Immich?"
+                     : "Editing in \(session.appName). Save there, then come back.")
+                Button("Save to Immich") { saveExternalEdit() }
+                    .disabled(!session.changed)
+                Button("Discard") { externalEditor.discard(assetID: asset.id) }
+            case .saving:
+                ProgressView().controlSize(.small)
+                Text("Adding the edited copy…")
+            case .failed(let message):
+                Text(message).lineLimit(3)
+                Button("OK") { externalEditor.dismissError(assetID: asset.id) }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(maxWidth: 640)
+    }
+
+    private func startExternalEdit(in app: URL) {
+        guard let client = loader.client else { return }
+        externalEditor.open(asset, in: app, client: client)
+    }
+
+    private func chooseExternalEditor() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.prompt = "Edit"
+        panel.message = "Choose an app to edit \(asset.originalFileName) in"
+        if panel.runModal() == .OK, let app = panel.url { startExternalEdit(in: app) }
+    }
+
+    private func saveExternalEdit() {
+        guard let client = loader.client else { return }
+        let id = asset.id
+        Task {
+            if let edited = await externalEditor.save(assetID: id, client: client) {
+                onExternalSaved(edited)
+            }
+        }
+    }
 
     private struct SlideshowStep: Hashable { let id: String; let running: Bool }
 
