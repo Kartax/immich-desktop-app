@@ -87,6 +87,25 @@ The optional bracketed levels follow the grouping mode selected independently fo
 Albums, Persons, and Places. Assets without a usable date appear directly inside a
 single **Unknown Date** folder when grouping is active.
 
+### Offline albums
+
+In the gallery's **Albums** view, right-click an album and choose **Keep
+Downloaded**. Its Finder folder switches to macOS's keep-downloaded content policy,
+so the album's originals (grouped year/month folders included) are never evicted
+and it opens with no connection. The extension also asks macOS to download every
+original in the album right away, and again each time the app starts, which picks
+up photos added to the album since.
+
+macOS runs these as background downloads on its own schedule: on battery or in Low
+Power Mode it can hold them until the Mac is plugged in. Opening a file still
+downloads it at once. Uncheck **Keep Downloaded** to let macOS reclaim the space
+when it needs to; Finder's **Remove Download** frees it at once. Kept albums read
+**Kept downloaded** under their cover.
+
+The choice lives in the shared config file. The app wakes the extension, which
+reports the changed album folders through the working set, so no domain reset or
+re-download of anything else is needed.
+
 ### Uploading originals
 
 Drop one or multiple standalone image/video files into the gallery or into the

@@ -9,6 +9,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
     private(set) var assetMetadata: ImmichAsset?
     private let isFolder: Bool
     private let size: Int?
+    private(set) var contentPolicy: NSFileProviderContentPolicy = .inherited
 
     private init(identifier: NSFileProviderItemIdentifier,
                  parent: NSFileProviderItemIdentifier,
@@ -46,10 +47,13 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
                          filename: display, contentType: .folder, isFolder: true, size: nil)
     }
 
-    convenience init(album: ImmichAlbum) {
+    /// An album kept offline downloads eagerly; its assets and grouped
+    /// subfolders inherit that, so the whole album stays on disk.
+    convenience init(album: ImmichAlbum, offline: OfflineAlbums = AppConfig.offlineAlbums) {
         self.init(identifier: ItemID.album(album.id), parent: .rootContainer,
                   filename: FileProviderItem.sanitize(album.albumName),
                   contentType: .folder, isFolder: true, size: nil)
+        if offline.isPinned(album.id) { contentPolicy = .downloadEagerlyAndKeepDownloaded }
     }
 
     static func personsFolder() -> FileProviderItem {
@@ -131,7 +135,10 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
         // Tie to size + name so changes (e.g. 0 -> real size) are reliably detected
         // as an update instead of being served from the cache.
         let token = Data("\(size ?? 0)|\(filename)".utf8)
-        return NSFileProviderItemVersion(contentVersion: token, metadataVersion: token)
+        // A policy change must read as a metadata update, or the system keeps the old one.
+        let metadata = contentPolicy == .inherited
+            ? token : Data("\(size ?? 0)|\(filename)|policy\(contentPolicy.rawValue)".utf8)
+        return NSFileProviderItemVersion(contentVersion: token, metadataVersion: metadata)
     }
 
     var documentSize: NSNumber? {
