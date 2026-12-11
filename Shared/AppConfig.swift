@@ -24,6 +24,8 @@ enum AppConfig {
         var apiKey: String?
         var configurationVersion: Int?
         var allowDeletions: Bool? // nil → false, including upgrades.
+        var allowAIChanges: Bool? // nil → false: AI tools may read the library but not change it.
+        var spotlightIndexing: Bool? // nil → false: the library is not added to Spotlight.
         var showTimeline: Bool?   // nil → true (default on, so old config files show all views)
         var showPersons: Bool?
         var showPlaces: Bool?
@@ -33,6 +35,7 @@ enum AppConfig {
         var personGroupingMode: FolderGroupingMode?
         var placeGroupingMode: FolderGroupingMode?
         var groupingMigrationPending: Bool?
+        var offlineAlbums: OfflineAlbums?
     }
 
     private static var fileURL: URL? {
@@ -78,6 +81,34 @@ enum AppConfig {
     static var allowDeletions: Bool {
         get { load().allowDeletions ?? false }
         set { var s = load(); s.allowDeletions = newValue; store(s) }
+    }
+
+    /// Lets MCP clients (Claude and other AI tools) change the library: favorites,
+    /// archive, albums, descriptions, dates, locations and uploads. Never deletion.
+    static var allowAIChanges: Bool {
+        get { load().allowAIChanges ?? false }
+        set { var s = load(); s.allowAIChanges = newValue; store(s) }
+    }
+
+    /// Adds the library's people, places, dates and file names to Spotlight.
+    static var spotlightIndexing: Bool {
+        get { load().spotlightIndexing ?? false }
+        set { var s = load(); s.spotlightIndexing = newValue; store(s) }
+    }
+
+    static var offlineAlbums: OfflineAlbums {
+        load().offlineAlbums ?? OfflineAlbums()
+    }
+
+    /// Keeps an album's originals downloaded in Finder, or lets them be evicted again.
+    @discardableResult
+    static func setAlbumOffline(_ albumID: String, _ keep: Bool) -> Bool {
+        var s = load()
+        var offline = s.offlineAlbums ?? OfflineAlbums()
+        guard offline.set(albumID, pinned: keep) else { return false }
+        s.offlineAlbums = offline
+        store(s)
+        return true
     }
 
     static var showTimeline: Bool {

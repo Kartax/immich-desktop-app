@@ -15,6 +15,10 @@ struct GalleryView: View {
     @State private var loader = ThumbnailLoader()
     @State private var selectedAssetID: String?
     @State private var scrollPosition: String?
+    /// The keyboard cursor in the grid: arrow keys move it, Space or Return opens it.
+    @State private var focusedAssetID: String?
+    @State private var gridWidth: CGFloat = 0
+    @AppStorage("galleryRowHeight") private var rowHeight = 235.0
     @State private var uploadRevision = ""
     private var selectedIndex: Int? {
         get { selectedAssetID.flatMap { id in model.assets.firstIndex { $0.id == id } } }
@@ -25,6 +29,20 @@ struct GalleryView: View {
     @State private var actionPending = false
     @State private var isVisible = false
     @State private var appliedDeletionIDs = Set<String>()
+    @State private var section: GallerySection? = .photos
+    @State private var collection: GalleryCollection?
+    @State private var searchText = ""
+    @State private var updateError: String?
+    @State private var confirmingEmptyTrash = false
+    /// Assets waiting for the user to confirm deleting them for good.
+    @State private var permanentDeletion: [ImmichAsset]?
+    /// Albums offered by "Add to Album", loaded when a selection begins.
+    @State private var albumChoices: [ImmichAlbum] = []
+    /// Assets waiting for a name for the new album they go into.
+    @State private var newAlbumAssets: [ImmichAsset]?
+    @State private var newAlbumName = ""
+    /// The submitted query while search results are listed.
+    @State private var searchQuery: String?
 
     init(downloadBatch: DownloadBatch, copyBatch: CopyBatch, deletionBatch: DeletionBatch, uploadBatch: UploadBatch,
          canStartOperation: @escaping () -> Bool) {
@@ -37,72 +55,35 @@ struct GalleryView: View {
     }
 
     var body: some View {
-        ZStack {
-            switch model.phase {
-            case .loading:
-                ProgressView("Loading Assets…")
-            case .notConfigured:
-                ContentUnavailableView {
-                    Label("Not Configured", systemImage: "gearshape")
-                } description: {
-                    Text("Configure your Immich server in Settings first.")
-                }
-            case .empty:
-                ContentUnavailableView {
-                    Label("No Assets", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text("Drop image or video files here to upload originals to your Immich library.")
-                } actions: {
-                    if model.anchor != nil {
-                        Button("Show Latest") { jump(toMonth: nil) }
+        NavigationSplitView {
+            List(GallerySection.allCases, selection: $section) { item in
+                Label(item.title, systemImage: item.symbol).tag(item)
+            }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
+            // Switching lists resets the loaded Assets that running operations
+            // and their retry selection refer to.
+            .disabled(operationRunning || actionPending)
+        } detail: {
+            detail
+                .navigationTitle(windowTitle)
+                .toolbar {
+                    // A plain slider, without the glass capsule macOS 26 puts
+                    // around toolbar items.
+                    if #available(macOS 26, *) {
+                        ToolbarItem(placement: .primaryAction) { rowHeightSlider }
+                            .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .primaryAction) { rowHeightSlider }
                     }
                 }
-            case .error(let message):
-                ContentUnavailableView {
-                    Label("Couldn't Load Assets", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Retry") {
-                        selectedIndex = nil
-                        Task { await loadInitialGallery() }
-                    }
-                }
-            case .loaded:
-                grid
-            }
-
-            if let index = selectedIndex {
-                AssetDetailView(
-                    model: model,
-                    loader: loader,
-                    index: index,
-                    canCopy: operationsIdle && !actionPending,
-                    canDownload: operationsIdle && !actionPending,
-                    showDelete: deletionBatch.allowDeletions,
-                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
-                    deletePermissionMissing: deletionBatch.permission == .missing,
-                    onNavigate: { selectedIndex = $0 },
-                    onCopy: { startCopy(assets: [$0]) },
-                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
-                    onDelete: { confirmDeletion(assets: [$0]) },
-                    onClose: { selectedIndex = nil }
-                )
-            }
         }
-        .frame(minWidth: 640, minHeight: 480)
-        // Keep the app-owned batch observable while the gallery is still loading
-        // or has temporarily failed to load its timeline.
-        .overlay(alignment: .topTrailing) {
-            if selectedIndex == nil {
-                galleryControls
-            }
+        .searchable(text: $searchText, placement: .toolbar, prompt: "Search photos")
+        .onSubmit(of: .search) { submitSearch() }
+        .onChange(of: searchText) { _, text in
+            if text.isEmpty && searchQuery != nil { endSearch() }
         }
-        .overlay(alignment: .top) {
-            if selectedIndex != nil && copyBatch.isRunning {
-                selectionBar.padding(.top, 52)
-            }
-        }
+        .background(WindowTitleSetter(title: windowTitle))
+        .frame(minWidth: 640, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
             VStack(spacing: 0) {
                 copyResultBanner
@@ -115,6 +96,10 @@ struct GalleryView: View {
             isVisible = true
             await deletionBatch.refreshCapabilities()
             await loadInitialGallery()
+            openRequestedAsset()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryOpenRequest.notification)) { _ in
+            openRequestedAsset()
         }
         .onDisappear { isVisible = false }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: nil) { providers in
@@ -122,13 +107,13 @@ struct GalleryView: View {
             return uploadBatch.start(providers: providers)
         }
         .background {
-            GalleryCopyCommandHandler {
+            GalleryKeyHandler(onCopy: {
                 if let index = selectedIndex {
                     startCopy(assets: [model.assets[index]])
                 } else {
                     startCopy(assets: model.selectedAssets)
                 }
-            }
+            }, onGridKey: handleGridKey)
         }
         .task {
             uploadRevision = UploadActivity.revision
@@ -164,46 +149,315 @@ struct GalleryView: View {
         .onChange(of: downloadBatch.result) { _, _ in
             restoreRetryableSelection()
         }
+        .alert("Couldn't Update Assets", isPresented: Binding(
+            get: { updateError != nil }, set: { if !$0 { updateError = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(updateError ?? "")
+        }
+        // The viewer leaves the cursor on the last Asset it showed.
+        .onChange(of: selectedAssetID) { _, id in
+            if let id { focusedAssetID = id }
+        }
+        .onChange(of: model.source) { _, _ in focusedAssetID = nil }
+        .onChange(of: section) { _, newSection in
+            selectedIndex = nil
+            collection = nil
+            if newSection != nil {
+                searchQuery = nil
+                searchText = ""
+            }
+            if let source = newSection?.source { show(source) }
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch (section, collection) {
+        case (.albums, nil):
+            AlbumsGrid(loader: loader, onOpen: open)
+        case (.explore, nil):
+            ExploreView(loader: loader, onOpen: open)
+        case (.memories, nil):
+            MemoriesView(loader: loader, onOpen: open)
+        case (.map, nil):
+            PhotoMapView(loader: loader, onOpen: open)
+        default:
+            assetBrowser
+                // Fill the pane so the header stays on top while the list loads.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if selectedIndex == nil {
+                        if let searchQuery {
+                            searchHeader(searchQuery)
+                        } else if let collection {
+                            collectionHeader(collection)
+                        } else if section == .trash {
+                            trashHeader
+                        }
+                    }
+                }
+        }
+    }
+
+    private func collectionHeader(_ collection: GalleryCollection) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                self.collection = nil
+            } label: {
+                Label(section?.title ?? "Back", systemImage: "chevron.left")
+            }
+            .buttonStyle(.borderless)
+            .disabled(operationRunning || actionPending)
+            Text(collection.title)
+                .font(.title2.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var trashHeader: some View {
+        HStack(spacing: 8) {
+            Text("Trash")
+                .font(.title2.weight(.semibold))
+            Spacer()
+            Button("Restore All") { runTrashAction { try await $0.restoreAllFromTrash() } }
+                .disabled(!canManageTrash || model.assets.isEmpty)
+            Button("Empty Trash…", role: .destructive) { confirmingEmptyTrash = true }
+                .disabled(!canManageTrash || model.assets.isEmpty)
+        }
+        .buttonStyle(.borderless)
+        .help(deletionBatch.permission == .missing
+              ? "Needs the API key's asset.delete permission" : "")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .confirmationDialog("Empty the Trash?", isPresented: $confirmingEmptyTrash) {
+            Button("Empty Trash", role: .destructive) { runTrashAction { try await $0.emptyTrash() } }
+        } message: {
+            Text("Every Asset in the Trash is deleted for good. This can't be undone.")
+        }
+    }
+
+    /// Trash actions need the key's asset.delete permission, not asset.update.
+    private var canManageTrash: Bool {
+        deletionBatch.permission != .missing && !operationRunning && !actionPending
+    }
+
+    /// Restore All and Empty Trash act on the server's whole trash, then reload it.
+    private func runTrashAction(_ action: @escaping (ImmichClient) async throws -> Void) {
+        guard canManageTrash, let client = loader.client else { return }
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await action(client)
+            } catch {
+                updateError = error.localizedDescription
+            }
+            await model.show(.trash)
+        }
+    }
+
+    private var windowTitle: String {
+        if searchQuery != nil { return "Search" }
+        return collection?.title ?? section?.title ?? "Immich Desktop"
+    }
+
+    private func searchHeader(_ query: String) -> some View {
+        HStack(spacing: 8) {
+            Text("Results for \u{201C}\(query)\u{201D}")
+                .font(.title2.weight(.semibold))
+                .lineLimit(1)
+            Spacer()
+            Button("Clear") { endSearch() }
+                .buttonStyle(.borderless)
+                .disabled(operationRunning || actionPending)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    /// Lists smart-search results in place of the selected section. Like the
+    /// sidebar, a search replaces the loaded Assets, so it waits for operations.
+    private func submitSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !operationRunning, !actionPending else { return }
+        searchQuery = query
+        section = nil
+        selectedIndex = nil
+        collection = nil
+        show(.search(query: query))
+    }
+
+    /// Back to the timeline, as when the search field is cleared on the web.
+    private func endSearch() {
+        guard searchQuery != nil, !operationRunning, !actionPending else { return }
+        searchQuery = nil
+        searchText = ""
+        section = .photos
+    }
+
+    /// Shows the Asset a Spotlight result, Shortcut or widget asked for, enlarged.
+    private func openRequestedAsset() {
+        guard let id = GalleryOpenRequest.pendingAssetID, !operationRunning, !actionPending else { return }
+        GalleryOpenRequest.pendingAssetID = nil
+        searchQuery = nil
+        selectedIndex = nil
+        collection = GalleryCollection(source: .assets(ids: [id]), title: "Photo")
+        Task {
+            await model.show(.assets(ids: [id]))
+            if model.assets.first?.id == id { selectedIndex = 0 }
+        }
+    }
+
+    private func open(_ collection: GalleryCollection) {
+        guard !operationRunning, !actionPending else { return }
+        selectedIndex = nil
+        self.collection = collection
+        show(collection.source)
+    }
+
+    private func show(_ source: GalleryViewModel.Source) {
+        Task {
+            await model.show(source)
+            restoreRetryableSelection()
+        }
+    }
+
+    /// The Asset list for the current source, with the enlarged view on top.
+    private var assetBrowser: some View {
+        ZStack {
+            switch model.phase {
+            case .loading:
+                ProgressView("Loading Assets…")
+            case .notConfigured:
+                ContentUnavailableView {
+                    Label("Not Configured", systemImage: "gearshape")
+                } description: {
+                    Text("Configure your Immich server in Settings first.")
+                }
+            case .empty:
+                ContentUnavailableView {
+                    if case .search(let query) = model.source {
+                        Label("No Results for \u{201C}\(query)\u{201D}", systemImage: "magnifyingglass")
+                    } else if model.source == .trash {
+                        Label("Trash Is Empty", systemImage: "trash")
+                    } else {
+                        Label("No Assets", systemImage: "photo.on.rectangle")
+                    }
+                } description: {
+                    if model.source == .timeline {
+                        Text("Drop image or video files here to upload originals to your Immich library.")
+                    }
+                } actions: {
+                    if model.anchor != nil {
+                        Button("Show Latest") { jump(toMonth: nil) }
+                    }
+                }
+            case .error(let message):
+                ContentUnavailableView {
+                    Label("Couldn't Load Assets", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry") {
+                        selectedIndex = nil
+                        Task { await loadInitialGallery() }
+                    }
+                }
+            case .loaded:
+                grid
+            }
+
+            if let index = selectedIndex {
+                AssetDetailView(
+                    model: model,
+                    loader: loader,
+                    index: index,
+                    canCopy: operationsIdle && !actionPending,
+                    canDownload: operationsIdle && !actionPending,
+                    showDelete: deletionBatch.allowDeletions && model.source != .trash,
+                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
+                    deletePermissionMissing: deletionBatch.permission == .missing,
+                    canUpdate: canUpdateAssets && model.source != .trash,
+                    updatePermissionMissing: model.canUpdateAssets == false,
+                    onNavigate: { selectedIndex = $0 },
+                    onCopy: { startCopy(assets: [$0]) },
+                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
+                    onDelete: { confirmDeletion(assets: [$0]) },
+                    onChange: { apply($0, to: [$1]) },
+                    onEdited: { asset in Task { await model.refresh(assetID: asset.id) } },
+                    onClose: { selectedIndex = nil }
+                )
+            }
+        }
+        // Keep the app-owned batch observable while the gallery is still loading
+        // or has temporarily failed to load its timeline.
+        .overlay(alignment: .topTrailing) {
+            if selectedIndex == nil {
+                galleryControls
+            }
+        }
+        .overlay(alignment: .top) {
+            if selectedIndex != nil && copyBatch.isRunning {
+                selectionBar.padding(.top, 52)
+            }
+        }
+    }
+
+    private static let tileSpacing: CGFloat = 2
+    private static let gridPadding: CGFloat = 4
+    private static let rowHeightRange: ClosedRange<Double> = 120...400
+
+    /// Search results keep their relevance order in one block, without date
+    /// headers, as on the web.
+    private var displayedMonths: [TimelineMonth] {
+        guard model.source.isSearch else { return model.sections }
+        return [TimelineMonth(id: "results", title: "",
+                              days: [TimelineDay(id: "results", title: "", assets: model.assets)])]
+    }
+
+    private var showsScrubber: Bool {
+        model.source == .timeline && !model.yearGroups.isEmpty
     }
 
     private var grid: some View {
+        let rowWidth = gridRowWidth
+        return ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 0) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 2)],
-                          spacing: 2,
-                          pinnedViews: [.sectionHeaders]) {
-                    ForEach(model.sections) { section in
+                LazyVStack(alignment: .leading, spacing: Self.tileSpacing,
+                           pinnedViews: [.sectionHeaders]) {
+                    ForEach(displayedMonths) { month in
                         Section {
-                            ForEach(section.assets) { asset in
-                                GalleryCell(
-                                    asset: asset,
-                                    loader: loader,
-                                    isSelected: model.isSelected(asset.id),
-                                    selectionDisabled: operationRunning || actionPending,
-                                    onToggleSelection: { withShift in
-                                        guard !operationRunning, !actionPending else { return }
-                                        model.toggleSelection(of: asset.id, withShift: withShift)
-                                    },
-                                    onOpen: {
-                                        selectedIndex = model.index(of: asset)
-                                    }
-                                )
-                                .contextMenu {
-                                    Button {
-                                        startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
-                                    } label: {
-                                        Label("Copy", systemImage: "doc.on.doc")
-                                    }
-                                    .disabled(!operationsIdle || actionPending)
+                            ForEach(month.days) { day in
+                                if !day.title.isEmpty {
+                                    dayHeader(day.title)
                                 }
-                                .onAppear { model.loadMoreIfNeeded(after: asset) }
+                                ForEach(rows(for: day, width: rowWidth)) { row in
+                                    HStack(spacing: Self.tileSpacing) {
+                                        ForEach(row.tiles, id: \.asset.id) { tile in
+                                            cell(for: tile.asset)
+                                                .frame(width: tile.width, height: row.height)
+                                        }
+                                    }
+                                    .padding(.horizontal, Self.gridPadding)
+                                }
                             }
                         } header: {
-                            sectionHeader(section.title)
+                            if !month.title.isEmpty {
+                                sectionHeader(month.title)
+                            }
                         }
                     }
                 }
                 .scrollTargetLayout()
+                .padding(.trailing, showsScrubber ? TimelineScrubber.width : 0)
                 if model.isLoadingMore {
                     ProgressView()
                         .controlSize(.small)
@@ -212,6 +466,156 @@ struct GalleryView: View {
             }
         }
         .scrollPosition(id: $scrollPosition)
+        .onChange(of: focusedAssetID) { _, id in
+            // Rows are the scroll targets; nil anchor scrolls only as far as needed.
+            guard let id, let row = navigationRows().first(where: { $0.contains { $0.id == id } }),
+                  let rowID = row.first?.id else { return }
+            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(rowID) }
+        }
+        // The scrubber takes the scroller's place on the right edge, as on the web.
+        .scrollIndicators(showsScrubber ? .never : .automatic)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+        .overlay(alignment: .trailing) {
+            if showsScrubber {
+                TimelineScrubber(years: model.yearGroups,
+                                 currentMonth: (scrollPosition ?? model.assets.first?.id).flatMap(model.monthKey(ofAssetID:)),
+                                 onSelect: { jump(toMonth: $0) })
+                    .padding(.vertical, 8)
+            }
+        }
+        }
+    }
+
+    private var gridRowWidth: CGFloat {
+        gridWidth - 2 * Self.gridPadding - (showsScrubber ? TimelineScrubber.width : 0)
+    }
+
+    /// The laid-out rows as the keyboard sees them, top to bottom.
+    private func navigationRows() -> [[GridNavigation.Tile]] {
+        displayedMonths.flatMap(\.days).flatMap { rows(for: $0, width: gridRowWidth) }.map { row in
+            var x = 0.0
+            return row.tiles.map { tile in
+                defer { x += Double(tile.width + Self.tileSpacing) }
+                return GridNavigation.Tile(id: tile.asset.id, minX: x, maxX: x + Double(tile.width))
+            }
+        }
+    }
+
+    private func handleGridKey(_ key: GalleryKeyHandler.GridKey, listHasFocus: Bool) -> Bool {
+        guard selectedIndex == nil, case .loaded = model.phase else { return false }
+        switch key {
+        case .open:
+            guard let id = focusedAssetID, let index = model.assets.firstIndex(where: { $0.id == id })
+            else { return false }
+            selectedIndex = index
+        case .clear:
+            guard focusedAssetID != nil else { return false }
+            focusedAssetID = nil
+        case .move(let direction):
+            if let id = focusedAssetID, model.assets.contains(where: { $0.id == id }) {
+                if let next = GridNavigation.move(from: id, direction, rows: navigationRows()) {
+                    focusedAssetID = next
+                }
+            } else {
+                // Leave the sidebar its own arrow keys until the grid has a cursor.
+                guard !listHasFocus else { return false }
+                focusedAssetID = scrollPosition ?? model.assets.first?.id
+            }
+        }
+        return true
+    }
+
+    private func cell(for asset: ImmichAsset) -> some View {
+        GalleryCell(
+            asset: asset,
+            loader: loader,
+            isSelected: model.isSelected(asset.id),
+            isFocused: focusedAssetID == asset.id,
+            selectionDisabled: operationRunning || actionPending,
+            onToggleSelection: { withShift in
+                guard !operationRunning, !actionPending else { return }
+                model.toggleSelection(of: asset.id, withShift: withShift)
+            },
+            onOpen: {
+                selectedIndex = model.index(of: asset)
+            }
+        )
+        .contextMenu {
+            Button {
+                startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            .disabled(!operationsIdle || actionPending)
+        }
+        .onAppear { model.loadMoreIfNeeded(after: asset) }
+        .onDrag { dragProvider(for: asset) }
+    }
+
+    /// Dragging a tile to Finder or another app hands over the original, which is
+    /// downloaded only when the drop lands.
+    private func dragProvider(for asset: ImmichAsset) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.suggestedName = asset.originalFileName
+        guard let client = loader.client else { return provider }
+        let name = asset.originalFileName
+        let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
+        let id = asset.id
+        provider.registerFileRepresentation(forTypeIdentifier: type.identifier,
+                                            visibility: .all) { completion in
+            let progress = Progress(totalUnitCount: 1)
+            let task = Task {
+                do {
+                    // A folder of its own keeps the original file name without collisions.
+                    let folder = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = try await client.downloadOriginal(
+                        id: id, to: folder.appendingPathComponent(name))
+                    progress.completedUnitCount = 1
+                    completion(file, false, nil)
+                } catch {
+                    completion(nil, false, error)
+                }
+            }
+            progress.cancellationHandler = { task.cancel() }
+            return progress
+        }
+        return provider
+    }
+
+    private struct GridRow: Identifiable {
+        struct Tile { let asset: ImmichAsset; let width: CGFloat }
+        let id: String
+        let height: CGFloat
+        let tiles: [Tile]
+    }
+
+    private func rows(for day: TimelineDay, width: CGFloat) -> [GridRow] {
+        guard width > 0 else { return [] }
+        let layout = JustifiedLayout.rows(
+            aspectRatios: day.assets.map(\.displayAspectRatio),
+            width: Double(width), targetHeight: rowHeight, spacing: Double(Self.tileSpacing))
+        return layout.map { row in
+            let assets = day.assets[row.range]
+            return GridRow(
+                id: assets.first!.id,
+                height: CGFloat(row.height),
+                tiles: zip(assets, row.widths).map { GridRow.Tile(asset: $0, width: CGFloat($1)) })
+        }
+    }
+
+    private var rowHeightSlider: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "photo").font(.system(size: 9))
+            Slider(value: $rowHeight, in: Self.rowHeightRange)
+                .frame(width: 90)
+                .controlSize(.mini)
+            Image(systemName: "photo").font(.system(size: 13))
+        }
+        .foregroundStyle(.secondary)
+        .help("Thumbnail size")
+        .accessibilityLabel("Thumbnail size")
     }
 
     private var galleryControls: some View {
@@ -221,9 +625,6 @@ struct GalleryView: View {
             }
             if model.selectionCount > 0 && !operationRunning {
                 selectionActions
-            }
-            if case .loaded = model.phase, !model.yearGroups.isEmpty {
-                jumpMenu
             }
         }
         .padding(12)
@@ -281,8 +682,146 @@ struct GalleryView: View {
     /// Separate action surface for selection-wide actions. Keep this panel
     /// independent so additional actions can be added without crowding the
     /// selection status.
+    @ViewBuilder
     private var selectionActions: some View {
+        if model.source == .trash {
+            trashSelectionActions
+        } else {
+            libraryActions
+        }
+    }
+
+    private var trashSelectionActions: some View {
         HStack(spacing: 8) {
+            Button {
+                apply(.restore, to: model.selectedAssets)
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canManageTrash)
+            .accessibilityLabel("Restore selected Assets")
+            .help("Restore selected Assets")
+            Button {
+                permanentDeletion = model.selectedAssets
+            } label: {
+                Image(systemName: "trash.slash")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canManageTrash)
+            .accessibilityLabel("Delete selected Assets permanently")
+            .help("Delete selected Assets permanently")
+        }
+        .confirmationDialog("Delete permanently?", isPresented: Binding(
+            get: { permanentDeletion != nil }, set: { if !$0 { permanentDeletion = nil } })) {
+            Button("Delete Permanently", role: .destructive) {
+                if let assets = permanentDeletion { apply(.deletePermanently, to: assets) }
+                permanentDeletion = nil
+            }
+        } message: {
+            let count = permanentDeletion?.count ?? 0
+            Text("\(count) \(count == 1 ? "Asset is" : "Assets are") deleted for good. This can't be undone.")
+        }
+    }
+
+    private var addToAlbumMenu: some View {
+        Menu {
+            Button("New Album…") {
+                newAlbumName = ""
+                newAlbumAssets = model.selectedAssets
+            }
+            if !albumChoices.isEmpty { Divider() }
+            ForEach(albumChoices) { album in
+                Button(album.albumName) { addToAlbum(album.id, model.selectedAssets) }
+            }
+        } label: {
+            Image(systemName: "rectangle.stack.badge.plus")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(operationRunning || actionPending)
+        .accessibilityLabel("Add selected Assets to an album")
+        .help("Add to Album")
+        .task {
+            albumChoices = (try? await loader.client?.albums())?
+                .sorted { $0.albumName.localizedStandardCompare($1.albumName) == .orderedAscending } ?? []
+        }
+        .alert("New Album", isPresented: Binding(
+            get: { newAlbumAssets != nil }, set: { if !$0 { newAlbumAssets = nil } })) {
+            TextField("Album name", text: $newAlbumName)
+            Button("Create") {
+                if let assets = newAlbumAssets { createAlbum(named: newAlbumName, with: assets) }
+                newAlbumAssets = nil
+            }
+            .disabled(newAlbumName.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) { newAlbumAssets = nil }
+        }
+    }
+
+    private func addToAlbum(_ albumID: String, _ assets: [ImmichAsset]) {
+        runAlbumAction { try await $0.addAssets(ids: assets.map(\.id), toAlbum: albumID) }
+    }
+
+    private func createAlbum(named name: String, with assets: [ImmichAsset]) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        runAlbumAction { _ = try await $0.createAlbum(name: name, assetIDs: assets.map(\.id)) }
+    }
+
+    /// Adding to an album leaves the current list as it is, so only the selection ends.
+    private func runAlbumAction(_ action: @escaping (ImmichClient) async throws -> Void) {
+        guard !operationRunning, !actionPending, let client = loader.client else { return }
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await action(client)
+                model.clearSelection()
+            } catch {
+                updateError = "Couldn't change the album: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private var libraryActions: some View {
+        let selected = model.selectedAssets
+        let allFavorite = !selected.isEmpty && selected.allSatisfy { $0.isFavorite == true }
+        let unarchive = model.source == .archive
+        let updateHelpSuffix = model.canUpdateAssets == false
+            ? " (needs the API key's asset.update permission)" : ""
+        return HStack(spacing: 8) {
+            Button {
+                apply(.favorite(!allFavorite), to: selected)
+            } label: {
+                Image(systemName: allFavorite ? "heart.slash" : "heart")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdateAssets)
+            .accessibilityLabel(allFavorite ? "Unfavorite selected Assets" : "Favorite selected Assets")
+            .help((allFavorite ? "Remove selected Assets from Favorites" : "Add selected Assets to Favorites")
+                  + updateHelpSuffix)
+            Button {
+                apply(.archive(!unarchive), to: selected)
+            } label: {
+                Image(systemName: unarchive ? "archivebox.fill" : "archivebox")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUpdateAssets)
+            .accessibilityLabel(unarchive ? "Unarchive selected Assets" : "Archive selected Assets")
+            .help((unarchive ? "Unarchive selected Assets" : "Archive selected Assets") + updateHelpSuffix)
+            addToAlbumMenu
+            if case .album(let albumID) = model.source {
+                Button {
+                    apply(.removeFromAlbum(id: albumID), to: selected)
+                } label: {
+                    Image(systemName: "rectangle.stack.badge.minus")
+                }
+                .buttonStyle(.plain)
+                .disabled(operationRunning || actionPending)
+                .accessibilityLabel("Remove selected Assets from this album")
+                .help("Remove from Album")
+            }
             Button {
                 startCopy(assets: model.selectedAssets)
             } label: {
@@ -324,6 +863,44 @@ struct GalleryView: View {
         .fixedSize()
     }
 
+    private var canUpdateAssets: Bool {
+        model.canUpdateAssets != false && !operationRunning && !actionPending
+    }
+
+    /// Favorite or archive Assets. The change shows at once and rolls back if
+    /// Immich refuses it. When the shown Asset leaves the list (archived from the
+    /// timeline, say), the viewer moves on to the next one, as on the web.
+    private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
+        switch change {
+        case .restore, .deletePermanently: guard canManageTrash else { return }
+        case .removeFromAlbum: guard !operationRunning, !actionPending else { return }
+        case .favorite, .archive: guard canUpdateAssets else { return }
+        }
+        guard !assets.isEmpty else { return }
+        let ids = assets.map(\.id)
+        let changed = Set(ids)
+        var successor: String?
+        if let current = selectedAssetID, changed.contains(current),
+           GalleryViewModel.removes(change, from: model.source),
+           let index = model.assets.firstIndex(where: { $0.id == current }) {
+            successor = (model.assets[(index + 1)...].first { !changed.contains($0.id) }
+                ?? model.assets[..<index].last { !changed.contains($0.id) })?.id
+        }
+        // Grid actions act on the selection and end it, as on the web.
+        let fromGrid = selectedAssetID == nil
+        actionPending = true
+        Task {
+            defer { actionPending = false }
+            do {
+                try await model.apply(change, to: ids)
+                if let successor { selectedAssetID = successor }
+                if fromGrid { model.clearSelection() }
+            } catch {
+                updateError = error.localizedDescription
+            }
+        }
+    }
+
     private var selectionText: String {
         let noun = model.selectionCount == 1 ? "Asset" : "Assets"
         return "\(model.selectionCount) \(noun) selected"
@@ -343,34 +920,6 @@ struct GalleryView: View {
 
     private var operationsIdle: Bool {
         canStartOperation() && !copyBatch.isRunning && downloadBatch.phase == .idle && deletionBatch.phase == .idle && !uploadBatch.isRunning
-    }
-
-    /// Year → month menu that re-anchors the timeline (no intervening pages are
-    /// loaded; jumping resets the list, so the scroll position starts fresh).
-    private var jumpMenu: some View {
-        Menu {
-            Button("Latest") { jump(toMonth: nil) }
-            ForEach(model.yearGroups) { year in
-                Menu(year.id) {
-                    ForEach(year.months) { month in
-                        Button("\(month.title) (\(month.count))") {
-                            jump(toMonth: month.id)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Jump to", systemImage: "calendar")
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.55), in: Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(operationRunning || actionPending)
     }
 
     @ViewBuilder
@@ -755,6 +1304,15 @@ struct GalleryView: View {
         }
     }
 
+    private func dayHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+    }
+
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(.headline)
@@ -765,12 +1323,13 @@ struct GalleryView: View {
     }
 }
 
-/// One square grid tile: async thumbnail, video badge, detail tap target, and a
+/// One grid tile, sized by its justified row: async thumbnail, video badge, detail tap target, and a
 /// hover-revealed Asset selection control.
 private struct GalleryCell: View {
     let asset: ImmichAsset
     let loader: ThumbnailLoader
     let isSelected: Bool
+    let isFocused: Bool
     let selectionDisabled: Bool
     let onToggleSelection: (Bool) -> Void
     let onOpen: () -> Void
@@ -805,7 +1364,6 @@ private struct GalleryCell: View {
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image {
                     Image(nsImage: image)
@@ -832,6 +1390,13 @@ private struct GalleryCell: View {
                 RoundedRectangle(cornerRadius: 6)
                     .stroke(isSelected ? Color.accentColor : .clear, lineWidth: 3)
                     .padding(1)
+            }
+            .overlay {
+                if isFocused && !isSelected {
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.accentColor.opacity(0.7), lineWidth: 2)
+                        .padding(1)
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture { onOpen() }
@@ -860,18 +1425,38 @@ private struct GalleryCell: View {
 
 /// Handles the gallery's asynchronous copy without asking SwiftUI to publish
 /// an immediate item-provider payload that could replace the existing clipboard.
-private struct GalleryCopyCommandHandler: NSViewRepresentable {
+/// The gallery window is created by AppKit, which does not pick up SwiftUI's
+/// navigation title; mirror it onto the window so Mission Control and the
+/// Window menu name the current section.
+private struct WindowTitleSetter: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { view.window?.title = title }
+    }
+}
+
+private struct GalleryKeyHandler: NSViewRepresentable {
+    enum GridKey { case move(GridNavigation.Direction), open, clear }
+
     let onCopy: () -> Void
+    /// Returns whether the key was used; `listHasFocus` is true while a list such
+    /// as the sidebar holds keyboard focus.
+    let onGridKey: (GridKey, _ listHasFocus: Bool) -> Bool
 
     func makeNSView(context: Context) -> CommandView {
         let view = CommandView()
         view.onCopy = onCopy
+        view.onGridKey = onGridKey
         view.installMonitor()
         return view
     }
 
     func updateNSView(_ view: CommandView, context: Context) {
         view.onCopy = onCopy
+        view.onGridKey = onGridKey
     }
 
     static func dismantleNSView(_ view: CommandView, coordinator: ()) {
@@ -880,18 +1465,27 @@ private struct GalleryCopyCommandHandler: NSViewRepresentable {
 
     final class CommandView: NSView {
         var onCopy: (() -> Void)?
+        var onGridKey: ((GridKey, Bool) -> Bool)?
         private var monitor: Any?
+
+        private static let gridKeys: [UInt16: GridKey] = [
+            123: .move(.left), 124: .move(.right), 125: .move(.down), 126: .move(.up),
+            49: .open, 36: .open, 76: .open, 53: .clear,
+        ]
 
         func installMonitor() {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let window = self.window,
                       event.window === window, window.isKeyWindow,
-                      !(window.firstResponder is NSTextView),
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                        .subtracting(.capsLock) == .command,
-                      event.charactersIgnoringModifiers?.lowercased() == "c" else { return event }
-                self.onCopy?()
-                return nil
+                      !(window.firstResponder is NSTextView) else { return event }
+                let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.capsLock, .numericPad, .function])
+                if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+                    self.onCopy?()
+                    return nil
+                }
+                guard modifiers.isEmpty, let key = Self.gridKeys[event.keyCode] else { return event }
+                return self.onGridKey?(key, window.firstResponder is NSTableView) == true ? nil : event
             }
         }
 
@@ -902,4 +1496,11 @@ private struct GalleryCopyCommandHandler: NSViewRepresentable {
             }
         }
     }
+}
+
+/// An Asset to show when the gallery is next ready, e.g. from a Spotlight result.
+@MainActor
+enum GalleryOpenRequest {
+    static var pendingAssetID: String?
+    static let notification = Notification.Name("ImmichDesktop.GalleryOpenRequest")
 }

@@ -70,6 +70,25 @@ The optional bracketed levels follow the grouping mode selected independently fo
 Albums, Persons, and Places. Assets without a usable date appear directly inside a
 single **Unknown Date** folder when grouping is active.
 
+### Offline albums
+
+In the gallery's **Albums** view, right-click an album and choose **Keep
+Downloaded**. Its Finder folder switches to macOS's keep-downloaded content policy,
+so the album's originals (grouped year/month folders included) are never evicted
+and it opens with no connection. The extension also asks macOS to download every
+original in the album right away, and again each time the app starts, which picks
+up photos added to the album since.
+
+macOS runs these as background downloads on its own schedule: on battery or in Low
+Power Mode it can hold them until the Mac is plugged in. Opening a file still
+downloads it at once. Uncheck **Keep Downloaded** to let macOS reclaim the space
+when it needs to; Finder's **Remove Download** frees it at once. Kept albums read
+**Kept downloaded** under their cover.
+
+The choice lives in the shared config file. The app wakes the extension, which
+reports the changed album folders through the working set, so no domain reset or
+re-download of anything else is needed.
+
 ### Uploading originals
 
 Drop one or multiple standalone image/video files into the gallery or into the
@@ -158,6 +177,47 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+## AI tools (MCP)
+
+The app bundles an MCP server, `immich-mcp`, so Claude and other AI tools can work with
+the library. It uses the server and API key saved in Settings; the key is never shown to
+the AI tool. Settings › AI Tools (MCP) copies a ready command:
+
+```sh
+claude mcp add immich -- "/Applications/ImmichDesktop.app/Contents/MacOS/immich-mcp"
+```
+
+or a `claude_desktop_config.json` entry for Claude Desktop. Any MCP client that can start
+a stdio server works the same way.
+
+- Read tools, always available: `search_photos` (CLIP smart search and filters for people,
+  album, place, dates, type, favorites, archive), `get_photo_details`, `view_photos`
+  (downscaled previews the model can see), `list_albums`, `list_people`, `list_places`,
+  `memories`, `library_overview`, and `export_originals` (downloads originals to a folder,
+  `~/Downloads/Immich Export` by default).
+- Write tools, only with **Let AI tools change my library** turned on: `set_favorite`,
+  `set_archived`, `create_album`, `add_to_album`, `remove_from_album`, `update_photo`
+  (description, capture date, location) and `upload_files`. Nothing can delete.
+
+The server is not sandboxed (a sandboxed tool cannot be started by another app) and reads
+the app's settings through the App Group entitlement.
+
+### Spotlight
+
+With **Show photos in Spotlight** on (Settings), the library's people, places, dates,
+captions and file names are added to Spotlight; choosing a result opens the photo in
+the gallery. Only text is indexed, not thumbnails. The first pass indexes everything,
+later passes every 6 hours only what changed, with a full pass weekly so deleted photos
+drop out. Turning it off removes the app's items from Spotlight.
+
+### Desktop widget
+
+Add **Immich Photos** from the widget gallery (right-click the desktop, **Edit
+Widgets…**). It shows a new photo every 30 minutes, with **Memories** from this day in
+earlier years (falling back to favorites when there are none), **Favorites** or
+**Recent** photos, chosen by editing the widget. Clicking a photo opens it in the
+gallery. The widget uses the app's saved server connection.
+
 ## Project layout
 
 | Path | Purpose |
@@ -165,6 +225,8 @@ and this is not secure erasure of local caches.
 | `ImmichDesktop/` | Container app (menu bar): settings, File Provider domain lifecycle, built-in gallery window |
 | `FileProviderExt/` | File Provider extension (`NSFileProviderReplicatedExtension` + `NSFileProviderThumbnailing`) |
 | `Shared/` | Immich API client, models, shared config |
+| `ImmichMCP/` | Bundled MCP server (`immich-mcp`) for AI tools |
+| `ImmichWidget/` | WidgetKit extension: the Immich Photos desktop widget |
 | `project.yml` | XcodeGen project definition |
 
 Config is shared between the app and the extension via a JSON file in the App Group
@@ -180,8 +242,9 @@ which is unreliable for App Groups on macOS.
    permissions: `album.read`, `asset.read`, `asset.download`, `asset.view` — all four
    (`asset.view` gates the thumbnail endpoint, so grid previews need it) — plus
    `person.read` for the Persons view.
-   Optionally grant **`asset.upload`** for uploads and **`asset.delete`** for gallery
-   deletion; existing read-only keys remain valid for browsing and downloading.
+   Optionally grant **`asset.upload`** for uploads, **`asset.delete`** for gallery
+   deletion and **`asset.update`** for favoriting and archiving in the gallery;
+   existing read-only keys remain valid for browsing and downloading.
    No additional key-management permission is required. Upload requests adapt the
    required multipart fields to pre-v3 and v3 servers; checksum checks use `asset.upload`.
 

@@ -21,6 +21,10 @@ struct ContentView: View {
     @State private var groupingUpdateFailed = false
     @State private var configurationError: String?
     @State private var runOnStartup = SMAppService.mainApp.status == .enabled
+    @State private var allowAIChanges = AppConfig.allowAIChanges
+    @State private var spotlightIndexing = AppConfig.spotlightIndexing
+    private let spotlight = SpotlightIndexer.shared
+    @State private var copiedMCPSetup: String?
 
     private enum Result { case ok, failed }
     private enum AdditionalView: Hashable { case albums, persons, places }
@@ -105,6 +109,43 @@ struct ContentView: View {
                 Text("Gallery deletions")
             }
             Section {
+                Toggle("Show photos in Spotlight", isOn: $spotlightIndexing)
+                    .onChange(of: spotlightIndexing) { _, v in
+                        AppConfig.spotlightIndexing = v
+                        spotlight.apply()
+                    }
+                Text(spotlight.status.isEmpty
+                     ? "Search people, places, dates and file names from Spotlight. Choosing a result opens it in the gallery."
+                     : spotlight.status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Spotlight")
+            }
+            Section {
+                Toggle("Let AI tools change my library", isOn: $allowAIChanges)
+                    .onChange(of: allowAIChanges) { _, v in AppConfig.allowAIChanges = v }
+                Text("Claude and other AI tools can always search and view your library through this app. With this on they can also favorite, archive, edit albums, descriptions, dates and locations, and upload files. They can never delete.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let mcpPath = Self.mcpServerPath {
+                    HStack {
+                        Button("Copy Claude Code Command") {
+                            copy("claude mcp add immich -- \"\(mcpPath)\"", as: "Claude Code command")
+                        }
+                        Button("Copy Claude Desktop Config") {
+                            copy(Self.desktopConfig(path: mcpPath), as: "Claude Desktop config")
+                        }
+                    }
+                    Text(copiedMCPSetup.map { "Copied the \($0)." }
+                         ?? "For Claude Desktop, paste the config into Settings › Developer › Edit Config and restart Claude.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("AI Tools (MCP)")
+            }
+            Section {
                 Toggle("Run on startup", isOn: $runOnStartup)
                     .onChange(of: runOnStartup) { _, v in setRunOnStartup(v) }
             } header: {
@@ -119,6 +160,24 @@ struct ContentView: View {
             for: NSApplication.didBecomeActiveNotification)) { _ in
             runOnStartup = SMAppService.mainApp.status == .enabled
         }
+    }
+
+    /// The bundled MCP server that AI tools launch; it reads this app's settings.
+    static var mcpServerPath: String? {
+        Bundle.main.url(forAuxiliaryExecutable: "immich-mcp")?.path
+    }
+
+    static func desktopConfig(path: String) -> String {
+        let config: [String: Any] = ["mcpServers": ["immich": ["command": path, "args": [String]()]]]
+        let data = (try? JSONSerialization.data(
+            withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func copy(_ text: String, as label: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedMCPSetup = label
     }
 
     private func additionalViewRow(

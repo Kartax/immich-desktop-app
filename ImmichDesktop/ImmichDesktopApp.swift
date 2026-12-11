@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreSpotlight
 import Observation
 
 @main
@@ -37,6 +38,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         image?.isTemplate = true
         return image
     }()
+    /// A Spotlight result for an Immich photo was chosen: show it in the gallery.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return false }
+        showAsset(id: id)
+        return true
+    }
+
+    /// A tapped widget photo opens it in the gallery.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.lazy.compactMap(WidgetPhotos.assetID(from:)).first else { return }
+        showAsset(id: id)
+    }
+
+    /// Opens the gallery on one Asset; used by Spotlight results and the widget.
+    func showAsset(id: String) {
+        GalleryOpenRequest.pendingAssetID = id
+        showGallery()
+        NotificationCenter.default.post(name: GalleryOpenRequest.notification, object: nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
 
@@ -55,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                         if migrated { AppConfig.completeGroupingModeMigration() }
                     } else {
                         try await DomainManager.activate(reset: false)
+                    }
+                    // Fetches photos added to kept albums since the extension last ran.
+                    if !AppConfig.offlineAlbums.pinned.isEmpty {
+                        await DomainManager.signalOfflineAlbumChanges()
                     }
                 } catch {
                     fpLog.error(
@@ -76,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         // reflect both states on the status item.
         ConnectionMonitor.shared.start()
         UpdateChecker.shared.start()
+        SpotlightIndexer.shared.apply()
         trackStatusState()
         trackDeletionState()
         trackUploadState()
