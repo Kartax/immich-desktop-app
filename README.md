@@ -310,6 +310,12 @@ earlier years (falling back to favorites when there are none), **Favorites** or
 **Recent** photos, chosen by editing the widget. Clicking a photo opens it in the
 gallery. The widget uses the app's saved server connection.
 
+### Recently Added
+
+**Recently Added** in the gallery sidebar lists everything uploaded to Immich in the last
+30 days, whenever it was taken, grouped by the date taken like **Photos** (Immich's search
+can only order by date taken). Archived uploads appear under **Archive** only.
+
 ### Tags
 
 **Tags** in the gallery sidebar lists the library's Immich tags as an outline: a tag

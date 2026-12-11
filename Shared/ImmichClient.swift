@@ -387,6 +387,26 @@ struct ImmichClient {
         ], page: page, size: size)
     }
 
+    /// Assets uploaded in the last `days` days, newest taken first (metadata search can
+    /// only order by date taken), as on the web: archived ones appear under Archive only.
+    func recentlyAddedPage(page: Int, size: Int, days: Int = ImmichClient.recentlyAddedDays,
+                           now: Date = Date()) async throws -> AssetPage {
+        try await searchPage([
+            "createdAfter": ImmichClient.recentlyAddedCutoff(days: days, now: now),
+            "withExif": true,
+            "visibility": "timeline",
+        ], page: page, size: size)
+    }
+
+    static let recentlyAddedDays = 30
+
+    /// The upload date (`createdAt`) a recently added Asset must be on or after.
+    static func recentlyAddedCutoff(days: Int, now: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: now.addingTimeInterval(-Double(days) * 86_400))
+    }
+
     /// Assets in the trash, most recently taken first.
     func trashPage(page: Int, size: Int) async throws -> AssetPage {
         try await searchPage([
