@@ -79,7 +79,9 @@ struct PeopleView: View {
                             tile(person)
                         }
                         if nextPage != nil {
-                            ProgressView().onAppear { Task { await loadMore() } }
+                            // Restarts after each page: a filter can leave the spinner
+                            // on screen, where onAppear would not fire again.
+                            ProgressView().task(id: people.count) { await loadMore() }
                         }
                     }
                     .padding(20)
