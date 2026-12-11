@@ -38,7 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return image
     }()
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Read before anything else handles an Apple event: once another event is
+        // processed, currentAppleEvent no longer describes how the app was launched.
+        let launchedAtLogin = Self.launchedAsLoginItem
         setupStatusItem()
+        NSApp.mainMenu = Self.makeMainMenu()
 
         // Re-mount Immich in Finder automatically if it has been configured before,
         // so launching the app brings the integration back without re-activating.
@@ -67,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 await deletionBatch.refreshCapabilities()
                 await DomainManager.signalDeletionChanges()
             }
+            // Opened by the user (Dock, Finder, Spotlight): show the gallery. Started
+            // at login: stay quietly in the menu bar.
+            if !launchedAtLogin { showGallery() }
         } else {
             // Nothing set up yet — bring the settings window up so the app is usable.
             showSettings()
@@ -84,6 +91,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /// Keep the app alive when the settings window is closed (it's a menu bar app).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Opening the app again while it runs (Dock, Finder, Spotlight) brings up a window
+    /// when none is showing; otherwise AppKit just brings the open ones forward.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag else { return true }
+        if AppConfig.isConfigured { showGallery() } else { showSettings() }
+        return false
+    }
+
+    private static var launchedAsLoginItem: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
 
     // MARK: - Status item
 
@@ -190,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         finder.target = self
         finder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Open Finder")
         finder.isEnabled = AppConfig.isConfigured
-        menu.addItem(withTitle: "Open Settings…", action: #selector(openSettings), keyEquivalent: "")
+        menu.addItem(withTitle: "Open Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Immich Desktop", action: #selector(quit), keyEquivalent: "")
@@ -327,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // MARK: - Settings window (AppKit-hosted SwiftUI)
 
     @MainActor private func showSettings() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if settingsWindow == nil {
             let content = ContentView(deletionBatch: deletionBatch,
@@ -337,6 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
+            window.delegate = self
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -345,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // MARK: - Gallery window (AppKit-hosted SwiftUI)
 
     @MainActor private func showGallery() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if galleryWindow == nil {
             let window = NSWindow(contentViewController:
@@ -357,6 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                                          })))
             window.title = "Immich Desktop"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            // An LSUIElement app's windows don't get full-screen support by default.
+            window.collectionBehavior.insert(.fullScreenPrimary)
             window.setContentSize(NSSize(width: 1000, height: 700))
             window.contentMinSize = NSSize(width: 640, height: 480)
             // The gallery owns its timeline and selection only for this window.
@@ -365,6 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             // the last visible window cannot terminate this menu-bar app.
             window.isReleasedWhenClosed = false
             window.center()
+            // Reopen where the user last left it; the centered default applies once.
+            window.setFrameAutosaveName("GalleryWindow")
             window.delegate = self
             galleryWindow = window
         }
@@ -372,12 +400,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === galleryWindow {
+        guard let window = notification.object as? NSWindow else { return }
+        if window === galleryWindow {
             // Drop the SwiftUI hierarchy before releasing the window. The
             // app-owned operation batches remain alive independently of the gallery.
             window.contentViewController = nil
             galleryWindow = nil
         }
+        // While a window is open the app shows a Dock icon and main menu, so it can
+        // be switched to like any other app; with none left it is menu-bar only again.
+        let windowRemains = [settingsWindow, galleryWindow].contains { other in
+            guard let other, other !== window else { return false }
+            return other.isVisible || other.isMiniaturized
+        }
+        if !windowRemains {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    // MARK: - Main menu (shown only while a window gives the app a Dock icon)
+
+    private static func makeMainMenu() -> NSMenu {
+        let mainMenu = NSMenu()
+        @discardableResult
+        func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            let holder = NSMenuItem()
+            holder.submenu = menu
+            mainMenu.addItem(holder)
+            return menu
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String = "",
+                  _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            return item
+        }
+
+        submenu("Immich Desktop", [
+            item("About Immich Desktop", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", #selector(AppDelegate.openSettings), ","),
+            .separator(),
+            item("Hide Immich Desktop", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            item("Quit Immich Desktop", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        submenu("File", [
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        ])
+        // Without an Edit menu, text fields get no Cut/Copy/Paste key equivalents.
+        submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        NSApp.windowsMenu = submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+            .separator(),
+            item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
+        ])
+        return mainMenu
     }
 
     // MARK: - Version
