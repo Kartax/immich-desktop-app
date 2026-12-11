@@ -196,6 +196,12 @@ the selected photos. Right-click a tag for **New Tag Inside…** and **Delete Ta
 Info panel. Tagging needs the API key's `tag.read`, `tag.create`, `tag.asset` and
 `tag.delete` permissions.
 
+### Recently Added
+
+**Recently Added** in the gallery sidebar lists everything uploaded to Immich in the last
+30 days, whenever it was taken, grouped by the date taken like **Photos** (Immich's search
+can only order by date taken). Archived uploads appear under **Archive** only.
+
 ## Project layout
 
 | Path | Purpose |

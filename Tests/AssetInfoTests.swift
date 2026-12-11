@@ -77,6 +77,8 @@ final class AssetChangeTests: XCTestCase {
     func testWhichListsAChangedAssetLeaves() {
         XCTAssertTrue(Model.removes(.archive(true), from: .timeline))
         XCTAssertTrue(Model.removes(.archive(true), from: .favorites))
+        XCTAssertTrue(Model.removes(.archive(true), from: .recentlyAdded))
+        XCTAssertFalse(Model.removes(.favorite(false), from: .recentlyAdded))
         XCTAssertTrue(Model.removes(.archive(true), from: .search(query: "car")))
         XCTAssertFalse(Model.removes(.archive(true), from: .album(id: "x")))
         XCTAssertFalse(Model.removes(.archive(true), from: .archive))

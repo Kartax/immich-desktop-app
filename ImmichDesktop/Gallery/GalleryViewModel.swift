@@ -14,6 +14,8 @@ final class GalleryViewModel {
     enum Source: Hashable {
         case timeline
         case favorites
+        /// Uploaded in the last 30 days.
+        case recentlyAdded
         case archive
         case trash
         /// A fixed set, such as a memory or a map cluster, in the given order.
@@ -198,6 +200,7 @@ final class GalleryViewModel {
         switch (change, source) {
         case (.archive(let archived), .archive): return !archived
         case (.archive(let archived), .timeline), (.archive(let archived), .favorites),
+             (.archive(let archived), .recentlyAdded),
              (.archive(let archived), .person), (.archive(let archived), .city),
              (.archive(let archived), .tag),
              (.archive(let archived), .search):
@@ -447,6 +450,8 @@ final class GalleryViewModel {
             return try await client.assetsPage(page: page, size: pageSize, takenBefore: anchor, withExif: true)
         case .favorites:
             result = try await client.favoritesPage(page: page, size: pageSize)
+        case .recentlyAdded:
+            result = try await client.recentlyAddedPage(page: page, size: pageSize)
         case .archive:
             result = try await client.archivePage(page: page, size: pageSize)
         case .trash:
