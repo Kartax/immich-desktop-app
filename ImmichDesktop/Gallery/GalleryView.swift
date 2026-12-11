@@ -98,6 +98,10 @@ struct GalleryView: View {
             isVisible = true
             await deletionBatch.refreshCapabilities()
             await loadInitialGallery()
+            openRequestedAsset()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryOpenRequest.notification)) { _ in
+            openRequestedAsset()
         }
         .onDisappear { isVisible = false }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: nil) { providers in
@@ -311,6 +315,19 @@ struct GalleryView: View {
         searchQuery = nil
         searchText = ""
         section = .photos
+    }
+
+    /// Shows the Asset a Spotlight result asked for, enlarged.
+    private func openRequestedAsset() {
+        guard let id = GalleryOpenRequest.pendingAssetID, !operationRunning, !actionPending else { return }
+        GalleryOpenRequest.pendingAssetID = nil
+        searchQuery = nil
+        selectedIndex = nil
+        collection = GalleryCollection(source: .assets(ids: [id]), title: "From Spotlight")
+        Task {
+            await model.show(.assets(ids: [id]))
+            if model.assets.first?.id == id { selectedIndex = 0 }
+        }
     }
 
     private func open(_ collection: GalleryCollection) {
@@ -1514,4 +1531,11 @@ private struct GalleryKeyHandler: NSViewRepresentable {
             }
         }
     }
+}
+
+/// An Asset to show when the gallery is next ready, e.g. from a Spotlight result.
+@MainActor
+enum GalleryOpenRequest {
+    static var pendingAssetID: String?
+    static let notification = Notification.Name("ImmichDesktop.GalleryOpenRequest")
 }

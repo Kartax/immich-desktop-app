@@ -37,6 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         image?.isTemplate = true
         return image
     }()
+    /// Opens the gallery on one Asset; used by Shortcuts.
+    func showAsset(id: String) {
+        GalleryOpenRequest.pendingAssetID = id
+        showGallery()
+        NotificationCenter.default.post(name: GalleryOpenRequest.notification, object: nil)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
 

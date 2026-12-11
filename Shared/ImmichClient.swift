@@ -486,6 +486,22 @@ struct ImmichClient {
         ], page: page, size: size, path: "search/smart", ordered: false)
     }
 
+    /// Metadata search, or CLIP smart search when `query` is set, with caller-supplied
+    /// filters (personIds, albumIds, city, takenAfter, type, isFavorite, …). Visibility
+    /// defaults to the timeline, as the v3 server would otherwise include hidden Assets,
+    /// except in album searches.
+    func search(query: String?, filters: [String: Any], page: Int, size: Int) async throws -> AssetPage {
+        var body = filters
+        body["withExif"] = true
+        // Album searches stay unfiltered: an album's archived Assets belong to it.
+        if body["visibility"] == nil, body["albumIds"] == nil { body["visibility"] = "timeline" }
+        guard let query, !query.isEmpty else {
+            return try await searchPage(body, page: page, size: size)
+        }
+        body["query"] = query
+        return try await searchPage(body, page: page, size: size, path: "search/smart", ordered: false)
+    }
+
     // MARK: - Asset updates (need the optional `asset.update` key permission)
 
     /// Whether the API key grants `permission`; nil when the server cannot say.
