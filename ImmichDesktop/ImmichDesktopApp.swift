@@ -43,10 +43,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
         guard userActivity.activityType == CSSearchableItemActionType,
               let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return false }
+        showAsset(id: id)
+        return true
+    }
+
+    /// A tapped widget photo opens it in the gallery.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.lazy.compactMap(WidgetPhotos.assetID(from:)).first else { return }
+        showAsset(id: id)
+    }
+
+    /// Opens the gallery on one Asset; used by Spotlight results and the widget.
+    func showAsset(id: String) {
         GalleryOpenRequest.pendingAssetID = id
         showGallery()
         NotificationCenter.default.post(name: GalleryOpenRequest.notification, object: nil)
-        return true
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

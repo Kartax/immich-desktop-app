@@ -191,6 +191,14 @@ the gallery. Only text is indexed, not thumbnails. The first pass indexes everyt
 later passes every 6 hours only what changed, with a full pass weekly so deleted photos
 drop out. Turning it off removes the app's items from Spotlight.
 
+### Desktop widget
+
+Add **Immich Photos** from the widget gallery (right-click the desktop, **Edit
+Widgets…**). It shows a new photo every 30 minutes, with **Memories** from this day in
+earlier years (falling back to favorites when there are none), **Favorites** or
+**Recent** photos, chosen by editing the widget. Clicking a photo opens it in the
+gallery. The widget uses the app's saved server connection.
+
 ## Project layout
 
 | Path | Purpose |
@@ -199,6 +207,7 @@ drop out. Turning it off removes the app's items from Spotlight.
 | `FileProviderExt/` | File Provider extension (`NSFileProviderReplicatedExtension` + `NSFileProviderThumbnailing`) |
 | `Shared/` | Immich API client, models, shared config |
 | `ImmichMCP/` | Bundled MCP server (`immich-mcp`) for AI tools |
+| `ImmichWidget/` | WidgetKit extension: the Immich Photos desktop widget |
 | `project.yml` | XcodeGen project definition |
 
 Config is shared between the app and the extension via a JSON file in the App Group

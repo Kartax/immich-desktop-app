@@ -302,13 +302,13 @@ struct GalleryView: View {
         section = .photos
     }
 
-    /// Shows the Asset a Spotlight result asked for, enlarged.
+    /// Shows the Asset a Spotlight result, Shortcut or widget asked for, enlarged.
     private func openRequestedAsset() {
         guard let id = GalleryOpenRequest.pendingAssetID, !operationRunning, !actionPending else { return }
         GalleryOpenRequest.pendingAssetID = nil
         searchQuery = nil
         selectedIndex = nil
-        collection = GalleryCollection(source: .assets(ids: [id]), title: "From Spotlight")
+        collection = GalleryCollection(source: .assets(ids: [id]), title: "Photo")
         Task {
             await model.show(.assets(ids: [id]))
             if model.assets.first?.id == id { selectedIndex = 0 }
