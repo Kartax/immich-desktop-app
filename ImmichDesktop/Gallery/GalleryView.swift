@@ -1252,6 +1252,9 @@ struct GalleryView: View {
         panel.message = assets.count == 1
             ? "Choose a destination folder for this Asset."
             : "Choose a destination folder for the selected Assets."
+        let optionsModel = ExportOptionsModel()
+        panel.accessoryView = ExportOptionsView.accessory(for: optionsModel)
+        panel.isAccessoryViewDisclosed = true
         panel.begin { response in
             let destination = response == .OK ? panel.url : nil
             Task { @MainActor in
@@ -1259,7 +1262,9 @@ struct GalleryView: View {
                 guard isVisible, operationsIdle, !actionPending,
                       connectionID == ImmichClient()?.connectionID,
                       let destination else { return }
-                _ = downloadBatch.start(assets: assets, destination: destination)
+                optionsModel.options.save()
+                _ = downloadBatch.start(assets: assets, destination: destination,
+                                        options: optionsModel.options)
             }
         }
     }

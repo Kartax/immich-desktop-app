@@ -272,6 +272,17 @@ whether visitors may download and see metadata; the link is copied right away.
 the server's External Domain setting when set. Needs the key's `sharedLink.create`,
 `sharedLink.read` and `sharedLink.delete` permissions.
 
+### Export options
+
+The folder panel that opens for **Download** has options below the file list:
+the **original** or the **edited** version (Immich's crops and other edits applied),
+the format (keep the original, JPEG, HEIC or PNG) and quality, a size limit for the
+longest edge, **Remove location**, and file names (original name, date taken, or a
+numbered sequence with a prefix). Images are never enlarged. Videos keep their format
+and size; location can be removed from `.mov`, `.mp4` and `.m4v`. A file whose
+location can't be removed (a RAW original kept as RAW, for example) is reported as a
+failure rather than exported with its location. The last choices are remembered.
+
 ### Spotlight
 
 With **Show photos in Spotlight** on (Settings), the library's people, places, dates,

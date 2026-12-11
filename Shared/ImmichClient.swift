@@ -289,8 +289,17 @@ struct ImmichClient {
     /// Keeping ownership explicit lets a Download batch remove all of its artifacts
     /// when a transfer is cancelled or fails.
     func downloadOriginal(id: String, to destination: URL) async throws -> URL {
-        let (temporaryURL, response) = try await URLSession.shared.download(
-            for: request("assets/\(id)/original"))
+        try await downloadFile(id: id, edited: false, to: destination).url
+    }
+
+    /// Downloads the original, or with `edited` the version with Immich's edits
+    /// applied (servers without photo editing ignore the parameter and send the
+    /// original). An edited file can have another format than the original, so
+    /// the server's filename is returned for its extension.
+    func downloadFile(id: String, edited: Bool,
+                      to destination: URL) async throws -> (url: URL, suggestedFilename: String?) {
+        let path = edited ? "assets/\(id)/original?edited=true" : "assets/\(id)/original"
+        let (temporaryURL, response) = try await URLSession.shared.download(for: request(path))
         defer { try? FileManager.default.removeItem(at: temporaryURL) }
         guard let statusCode = (response as? HTTPURLResponse)?.statusCode,
               (200...299).contains(statusCode) else {
@@ -299,7 +308,7 @@ struct ImmichClient {
         try Task.checkCancellation()
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: temporaryURL, to: destination)
-        return destination
+        return (destination, response.suggestedFilename)
     }
 
     /// Server-generated image sizes for GET /assets/{id}/thumbnail. `fullsize` is
