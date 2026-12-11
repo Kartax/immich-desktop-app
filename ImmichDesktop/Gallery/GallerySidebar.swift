@@ -62,6 +62,7 @@ struct AlbumsGrid: View {
     @State private var creating = false
     @State private var renaming: ImmichAlbum?
     @State private var deleting: ImmichAlbum?
+    @State private var offline = AppConfig.offlineAlbums
     @State private var nameField = ""
 
     var body: some View {
@@ -89,10 +90,13 @@ struct AlbumsGrid: View {
                             } label: {
                                 CoverTile(loader: loader, assetID: album.albumThumbnailAssetId,
                                           title: album.albumName,
-                                          subtitle: album.assetCount.map { "\($0) \($0 == 1 ? "item" : "items")" })
+                                          subtitle: subtitle(for: album))
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Toggle("Keep Downloaded", isOn: Binding(
+                                    get: { offline.isPinned(album.id) },
+                                    set: { setOffline(album.id, $0) }))
                                 Button("Rename…") {
                                     nameField = album.albumName
                                     renaming = album
@@ -135,7 +139,12 @@ struct AlbumsGrid: View {
         .confirmationDialog("Delete \u{201C}\(deleting?.albumName ?? "")\u{201D}?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete Album", role: .destructive) {
-                if let album = deleting { run { try await $0.deleteAlbum(id: album.id) } }
+                if let album = deleting {
+                    run {
+                        try await $0.deleteAlbum(id: album.id)
+                        await MainActor.run { setOffline(album.id, false) }
+                    }
+                }
             }
         } message: {
             Text("The album is deleted. Its photos and videos stay in your library.")
@@ -156,6 +165,18 @@ struct AlbumsGrid: View {
     }
 
     /// Runs an album change, then reloads the albums to show it.
+    private func subtitle(for album: ImmichAlbum) -> String? {
+        let count = album.assetCount.map { "\($0) \($0 == 1 ? "item" : "items")" }
+        guard offline.isPinned(album.id) else { return count }
+        return [count, "Kept downloaded"].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func setOffline(_ albumID: String, _ keep: Bool) {
+        guard AppConfig.setAlbumOffline(albumID, keep) else { return }
+        offline = AppConfig.offlineAlbums
+        Task { await DomainManager.signalOfflineAlbumChanges() }
+    }
+
     private func run(_ action: @escaping (ImmichClient) async throws -> Void) {
         guard let client = loader.client else { return }
         Task {

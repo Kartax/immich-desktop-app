@@ -220,6 +220,19 @@ enum DomainManager {
         }
     }
 
+    /// Wakes the extension to re-report album folders whose keep-downloaded state changed.
+    static func signalOfflineAlbumChanges() async {
+        guard let manager = NSFileProviderManager(for: domain) else { return }
+        for container in [NSFileProviderItemIdentifier.workingSet, .rootContainer] {
+            do {
+                try await manager.signalEnumerator(for: container)
+            } catch {
+                Logger(subsystem: AppConfig.domainIdentifier, category: "Offline")
+                    .error("Finder offline-album wake failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// Wakes Finder after completed gallery uploads without rebuilding its domain.
     static func signalUploadChanges() async {
         guard let manager = NSFileProviderManager(for: domain) else { return }

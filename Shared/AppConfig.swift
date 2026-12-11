@@ -35,6 +35,7 @@ enum AppConfig {
         var personGroupingMode: FolderGroupingMode?
         var placeGroupingMode: FolderGroupingMode?
         var groupingMigrationPending: Bool?
+        var offlineAlbums: OfflineAlbums?
     }
 
     private static var fileURL: URL? {
@@ -93,6 +94,21 @@ enum AppConfig {
     static var spotlightIndexing: Bool {
         get { load().spotlightIndexing ?? false }
         set { var s = load(); s.spotlightIndexing = newValue; store(s) }
+    }
+
+    static var offlineAlbums: OfflineAlbums {
+        load().offlineAlbums ?? OfflineAlbums()
+    }
+
+    /// Keeps an album's originals downloaded in Finder, or lets them be evicted again.
+    @discardableResult
+    static func setAlbumOffline(_ albumID: String, _ keep: Bool) -> Bool {
+        var s = load()
+        var offline = s.offlineAlbums ?? OfflineAlbums()
+        guard offline.set(albumID, pinned: keep) else { return false }
+        s.offlineAlbums = offline
+        store(s)
+        return true
     }
 
     static var showTimeline: Bool {

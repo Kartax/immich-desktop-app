@@ -141,7 +141,8 @@ final class ItemEnumerator: NSObject, NSFileProviderEnumerator {
                     if AppConfig.showPlaces   { items.append(.placesFolder()) }
                     if AppConfig.showAlbums {
                         let albums = try await self.client.albums()
-                        items.append(contentsOf: albums.map { FileProviderItem(album: $0) })
+                        let offline = AppConfig.offlineAlbums
+                        items.append(contentsOf: albums.map { FileProviderItem(album: $0, offline: offline) })
                     }
                     try await self.report(items, to: observer)
 
@@ -294,12 +295,22 @@ final class ItemEnumerator: NSObject, NSFileProviderEnumerator {
                     observer.didDeleteItems(
                         withIdentifiers: changes.deletedIdentifiers)
                 }
+                var offlineRevision: Int?
+                if self.container == .workingSet,
+                   let offline = await OfflineAlbumReporter.pendingFolders(client: self.client) {
+                    if !offline.folders.isEmpty { observer.didUpdate(offline.folders) }
+                    offlineRevision = offline.revision
+                }
                 fpLog.debug(
                     "enumerateChanges \(self.container.rawValue, privacy: .public): updates=\(changes.updates.count, privacy: .public), deletes=\(changes.deletedIdentifiers.count, privacy: .public), more=\(changes.moreComing, privacy: .public)"
                 )
                 observer.finishEnumeratingChanges(
                     upTo: self.syncAnchor(changes.anchor),
                     moreComing: changes.moreComing)
+                if let offlineRevision {
+                    OfflineAlbumReporter.markReported(offlineRevision)
+                    OfflineAlbumReporter.requestDownloads(client: self.client)
+                }
                 }
             } catch {
                 if self.wasCancelled(error) { return }
@@ -903,5 +914,33 @@ final class ItemEnumerator: NSObject, NSFileProviderEnumerator {
             return nil
         }
         return sequence
+    }
+}
+
+extension ItemEnumerator {
+    /// Finder identifiers of a kept-downloaded album, folders before their
+    /// contents, laid out exactly as enumeration lays the album out.
+    static func offlineDownloadOrder(
+        albumID: String,
+        assets: [ImmichAsset],
+        groupingMode: AppConfig.FolderGroupingMode
+    ) -> [NSFileProviderItemIdentifier] {
+        let base = ItemID.album(albumID)
+        guard shouldGroup(assetCount: assets.count, mode: groupingMode) else {
+            return [base] + assets.map { ItemID.asset($0.id, parent: base) }
+        }
+        let years = orderedPeriods(Set(assets.map { yearKey(for: $0) }))
+        let months = orderedPeriods(Set(assets.map { monthKey(for: $0) }))
+            .filter { $0 != "unknown" }
+        return [base]
+            + years.map { ItemID.groupedYear(base: base, year: $0) }
+            + months.map { ItemID.groupedMonth(base: base, month: $0) }
+            + assets.map { asset in
+                let month = monthKey(for: asset)
+                let parent = month == "unknown"
+                    ? ItemID.groupedYear(base: base, year: "unknown")
+                    : ItemID.groupedMonth(base: base, month: month)
+                return ItemID.asset(asset.id, parent: parent)
+            }
     }
 }

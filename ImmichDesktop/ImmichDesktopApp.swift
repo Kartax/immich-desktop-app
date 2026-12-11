@@ -79,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                     } else {
                         try await DomainManager.activate(reset: false)
                     }
+                    // Fetches photos added to kept albums since the extension last ran.
+                    if !AppConfig.offlineAlbums.pinned.isEmpty {
+                        await DomainManager.signalOfflineAlbumChanges()
+                    }
                 } catch {
                     fpLog.error(
                         "Domain activation failed: \(error.localizedDescription, privacy: .public)"
