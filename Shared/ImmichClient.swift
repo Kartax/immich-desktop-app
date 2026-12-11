@@ -411,8 +411,10 @@ struct ImmichClient {
     /// Sets the capture date and/or location. `dateTimeOriginal` is ISO 8601 with
     /// the UTC offset the photo was taken in, which Immich keeps as its time zone.
     func updateAsset(id: String, dateTimeOriginal: String? = nil,
-                     latitude: Double? = nil, longitude: Double? = nil) async throws {
+                     latitude: Double? = nil, longitude: Double? = nil,
+                     description: String? = nil) async throws {
         var body: [String: Any] = [:]
+        if let description { body["description"] = description }
         if let dateTimeOriginal { body["dateTimeOriginal"] = dateTimeOriginal }
         if let latitude, let longitude {
             body["latitude"] = latitude
