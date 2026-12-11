@@ -84,6 +84,36 @@ struct ImmichClient {
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
+    func createAlbum(name: String, assetIDs: [String] = []) async throws -> ImmichAlbum {
+        var req = request("albums")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["albumName": name, "assetIds": assetIDs])
+        let (data, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode(ImmichAlbum.self, from: data)
+    }
+
+    func addAssets(ids: [String], toAlbum albumID: String) async throws {
+        try await send("albums/\(albumID)/assets", method: "PUT", body: ["ids": ids])
+    }
+
+    /// A JSON request whose only result is its 2xx status.
+    func send(_ path: String, method: String, body: [String: Any]?) async throws {
+        var req = request(path)
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
+    }
+
     /// Album metadata only. Since Immich v3 the album response no longer contains
     /// the asset list — fetch assets via `assets(inAlbum:)` instead.
     func album(id: String) async throws -> ImmichAlbum {
@@ -321,6 +351,23 @@ struct ImmichClient {
             "withExif": true,   // provides exifInfo.fileSizeInByte – otherwise size 0, no download
             "visibility": "timeline",   // v3 defaults to any visibility; keep archived/hidden out
         ], page: page, size: size)
+    }
+
+    // MARK: - Asset updates (need the optional `asset.update` key permission)
+
+    func updateAssets(ids: [String], isFavorite: Bool) async throws {
+        try await updateAssets(["ids": ids, "isFavorite": isFavorite])
+    }
+
+    private func updateAssets(_ body: [String: Any]) async throws {
+        var req = request("assets")
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await session.data(for: req)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(code) else {
+            throw URLError(.badServerResponse)
+        }
     }
 
     // MARK: - Persons

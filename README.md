@@ -46,6 +46,23 @@ The gallery can optionally delete Assets after you enable **Allow deletions** in
   them into Finder's **All Photos** entry point to upload into your existing library.
   See the validation limits below before relying on Finder moves.
 
+## Watched folders (automatic backup)
+
+In **Settings → Watched Folders**, add one or more folders (Desktop, Downloads, a
+screenshots folder). While the app runs, new or changed photos and videos that
+appear directly in those folders are uploaded to Immich automatically, using the
+same upload batch (and server-side duplicate detection) as the gallery.
+
+- Files are uploaded once their size has stopped changing for about two seconds, so
+  partially written downloads are skipped until complete.
+- Only images and videos are uploaded; hidden files, packages, audio and other
+  types are ignored. Subfolders are not watched.
+- Adding a folder backs up only files that appear afterwards, not what is already
+  there. On launch, files modified since the last fully successful upload are picked
+  up, so changes made while the app was closed are not missed.
+- If a folder is moved or deleted, or macOS revokes access, the row shows
+  "Access lost": remove it and add it again.
+
 ## Finder structure
 
 ```
@@ -93,6 +110,15 @@ Gallery uploads continue when its window closes, with progress, cancellation, an
 per-file failures available from the menu-bar app. Retry failed files explicitly;
 temporary transfer failures are retried automatically. Cancellation can leave an
 in-flight request completed on the server and never deletes completed uploads.
+
+### Share menu
+
+Choose **Add to Immich** in the Share menu of Finder, Photos, Safari, Preview and
+other apps to send selected photos and videos to your library, optionally into an
+existing album. It uses the server URL and API key saved in Immich Desktop (open the
+app once to set them up), the same upload rules as above, and reports uploaded,
+already-in-library and failed files when done. If the entry is missing, enable it in
+System Settings > Privacy & Security > Extensions > Sharing.
 Successful gallery upload results disappear after two seconds; failures and cancelled
 uploads remain available for review. Visible gallery tiles retry thumbnails while
 Immich processes newly uploaded originals, without needing to reopen the gallery.
@@ -102,6 +128,100 @@ Multipart encoding uses a temporary transport file, removed when the transfer en
 large videos therefore require additional free local disk space during upload.
 Stop or wait for unfinished gallery and Finder transfers before changing the server,
 API key, grouping hierarchy, or removing the Finder domain.
+
+### Importing from an iPhone, camera or SD card
+
+**Import from Device…** (menu-bar menu, or File ⌘I) lists connected iPhones, iPads,
+cameras and SD cards through macOS ImageCapture, like the Import tab of Apple Photos.
+Pick a device, select photos and videos (**Select All**, **Select New**, or click
+thumbnails), then **Import**. Originals are copied to a temporary folder in small
+batches, uploaded with the normal upload batch (the server skips duplicates), and the
+temporary copies are removed after each batch. Unlock an iPhone and tap **Trust** first.
+
+Imported files are remembered on this Mac (device + file name + size + date) so
+**Hide already imported** and **Select New** keep working across launches. **Delete
+from device after import** is off by default, asks for confirmation, and only deletes
+files whose upload succeeded. The app asks for USB and camera sandbox access
+(`com.apple.security.device.usb`, `com.apple.security.device.camera`) for this.
+
+### Bulk import / Google Takeout
+
+**Bulk Import…** (status-bar menu, or File ▸ Bulk Import…, ⇧⌘I) replaces the Immich CLI
+and immich-go for moving a large library onto the server. Add one or more folders
+(scanned recursively; hidden files and non-media are skipped) and/or Google Takeout
+exports, review the summary (file count, total size, how many files have Takeout
+metadata, detected albums), then start. Files go through the normal upload path in
+chunks of 200, so the server's checksum de-duplication applies: files already in the
+library count as **already in library** and are never uploaded twice.
+
+**Takeout input.** Add the extracted `Takeout` folder with *Add Folders…*, or the
+`.zip` files with *Add Takeout Zips…*. Zips are extracted **one at a time** into a
+temporary folder in the app's sandbox container with the system `ditto` tool (a child
+of the sandboxed app; Apple Archive cannot read zip). That zip is imported and its
+extraction deleted before the next one starts, so extra disk use stays at about one
+zip. Keep a photo and its JSON in the same zip, as Google exports them: a sidecar in a
+different zip is not found.
+
+**Metadata, matched like immich-go.** A JSON sidecar is found next to each file by
+name: `IMG_1.jpg.json`, `IMG_1.jpg.supplemental-metadata.json` and every truncation of
+it (`.suppl.json`), names cut at Google's 46-character limit (`IMG_1234.j.json`),
+`name(1).jpg` with `name.jpg(1).json`, `-edited` copies sharing the original's JSON,
+and a Live Photo video sharing its still's JSON. From it:
+
+- **Date.** `photoTakenTime` is sent as `fileCreatedAt` and `fileModifiedAt` when the
+  file has no embedded capture date. An embedded EXIF/video date always wins, because
+  it is what Immich shows anyway. After upload, if Immich extracted no date for the
+  asset, `dateTimeOriginal` is set from the sidecar.
+- **Location and description** are set after upload only when the asset has none
+  (`0,0` is Google's "no location" and is ignored).
+- **Favorites and archived** are applied to assets this import created. An asset that
+  already existed on the server keeps its favorite/archive state.
+- **Trashed** items are skipped (switch off *Skip items trashed in Google Photos* to
+  import them).
+- **Albums.** A folder whose `metadata.json` has a title becomes an Immich album with
+  that title (an existing album of the same name is reused); `Photos from YYYY` folders
+  are not albums. Album membership is also added for files that already existed.
+
+Immich extracts EXIF in the background, so location/date are applied in a pass after
+each source finishes, retrying while extraction is pending.
+
+**Pause, resume, report.** Progress (processed files, asset IDs, album mapping) is
+journaled in the app's Application Support folder. **Pause** stops after the current
+files; quitting pauses automatically; reopening Bulk Import offers to resume an
+unfinished import (folders and zips are reopened through saved security-scoped
+bookmarks). The import keeps running when the window is closed. The final report lists
+failed and skipped files and warnings with reasons and can be saved as a text file.
+
+**API key permissions:** `asset.upload`, `asset.read`, `asset.update` (favorites,
+archive, date, location), `album.read`, `album.create` and `albumAsset.create`. The
+window warns when the server reports that the key lacks one (needs `apiKey.read`).
+
+### Moving an Apple Photos library into Immich
+
+**Move Photos Library…** (status-bar menu or File menu) copies a Photos library to
+Immich once, resumably. macOS asks for Photos access the first time; the window then
+shows photo, video, album and favorite counts before anything starts.
+
+- Originals are exported with `PHAssetResourceManager` (iCloud-only originals are
+  downloaded) under their original file names, uploaded 25 items at a time through the
+  normal upload batch, and the temporary files are deleted after each batch. Immich
+  reads capture date and GPS from the files' EXIF; the server skips duplicates.
+- Edits made in Photos are not applied: the unedited original is moved. Only the main
+  file is moved for RAW+JPEG pairs. Nothing is removed from Photos.
+- **Live Photos** upload as a still plus its paired video (two uploads). Immich links
+  them on the server from the shared content identifier; this app does not link them.
+- After the upload, favorites are set in Immich and albums are recreated by name
+  (an existing Immich album with the same name is reused). Smart albums, shared albums
+  and folder structure are not migrated.
+- Progress (Photos item to Immich id, album mapping, failures) is kept in
+  `~/Library/Application Support/PhotosMigration/state.json` inside the app's sandbox
+  container. Pause, quit, or relaunch and press **Continue Moving**; a different
+  Immich server starts over. Failed items are retried on the next run.
+
+Extra API-key permissions: `asset.upload` (required), `asset.update` (favorites),
+and `album.read`, `album.create`, `albumAsset.create` (albums). Without the optional
+ones the window says what will be skipped. Keys do not need to be recreated to add
+them: edit the key in Immich and reopen the window.
 
 ### Copying Assets from the gallery
 
