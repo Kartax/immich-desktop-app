@@ -10,6 +10,8 @@ import Observation
 @Observable
 final class DownloadBatch {
     typealias OriginalFileTransfer = @Sendable (_ assetID: String, _ temporaryURL: URL) async throws -> URL
+    typealias FileTransfer = @Sendable (_ assetID: String, _ edited: Bool, _ temporaryURL: URL)
+        async throws -> (url: URL, suggestedFilename: String?)
 
     enum Phase: Equatable {
         case idle
@@ -76,16 +78,22 @@ final class DownloadBatch {
     private(set) var successfulAssetIDs: [String] = []
     private(set) var result: BatchResult?
 
-    private let transfer: OriginalFileTransfer
+    private let transfer: FileTransfer
     private var task: Task<Void, Never>?
     private var cancelRequested = false
 
-    init(originalTransfer: OriginalFileTransfer? = nil) {
-        self.transfer = originalTransfer ?? { assetID, temporaryURL in
+    init(originalTransfer: @escaping OriginalFileTransfer) {
+        self.transfer = { assetID, _, temporaryURL in
+            (try await originalTransfer(assetID, temporaryURL), nil)
+        }
+    }
+
+    init(transfer: FileTransfer? = nil) {
+        self.transfer = transfer ?? { assetID, edited, temporaryURL in
             guard let client = ImmichClient() else {
                 throw URLError(.userAuthenticationRequired)
             }
-            return try await client.downloadOriginal(id: assetID, to: temporaryURL)
+            return try await client.downloadFile(id: assetID, edited: edited, to: temporaryURL)
         }
     }
 
@@ -93,7 +101,8 @@ final class DownloadBatch {
     /// reaches a retained result. A second start is rejected while running or while a
     /// completed result is waiting to be consumed.
     @discardableResult
-    func start(assets: [ImmichAsset], destination: URL) -> Bool {
+    func start(assets: [ImmichAsset], destination: URL,
+               options: ExportOptions = ExportOptions()) -> Bool {
         guard phase == .idle, task == nil, !assets.isEmpty else { return false }
 
         // A URL returned by NSOpenPanel may require a security-scoped extension
@@ -140,6 +149,7 @@ final class DownloadBatch {
         task = Task { [weak self] in
             await self?.run(snapshot: snapshot,
                             destination: destination,
+                            options: options,
                             temporaryDirectory: temporaryDirectory,
                             securityScopeActive: securityScopeActive)
         }
@@ -166,6 +176,7 @@ final class DownloadBatch {
 
     private func run(snapshot: [ImmichAsset],
                      destination: URL,
+                     options: ExportOptions,
                      temporaryDirectory: URL,
                      securityScopeActive: Bool) async {
         var successfulIDs: [String] = []
@@ -189,9 +200,12 @@ final class DownloadBatch {
             let temporaryURL = temporaryDirectory
                 .appendingPathComponent("asset-\(UUID().uuidString)", isDirectory: false)
             var returnedTemporaryURL: URL?
+            var processedURL: URL?
 
             do {
-                let downloadedURL = try await transfer(asset.id, temporaryURL)
+                let downloaded = try await transfer(asset.id, options.version == .edited,
+                                                    temporaryURL)
+                let downloadedURL = downloaded.url
                 returnedTemporaryURL = downloadedURL
 
                 guard !cancelRequested, !Task.isCancelled else {
@@ -205,8 +219,19 @@ final class DownloadBatch {
                     throw BatchError.temporaryFileMissing
                 }
 
-                let outputURL = try place(downloadedURL,
-                                          originalFileName: asset.originalFileName,
+                let downloadedExtension = ExportNaming.downloadedExtension(
+                    originalFileName: asset.originalFileName,
+                    suggestedFilename: downloaded.suggestedFilename)
+                let processed = try await ExportProcessor.process(
+                    downloadedURL, fileExtension: downloadedExtension,
+                    isVideo: asset.type == "VIDEO", options: options,
+                    workDirectory: temporaryDirectory)
+                processedURL = processed.url
+                let stem = ExportNaming.stem(for: asset, options: options,
+                                             index: index, count: snapshot.count)
+                let outputURL = try place(processed.url,
+                                          originalFileName: ExportNaming.fileName(
+                                            stem: stem, extension: processed.fileExtension),
                                           in: destination,
                                           reservedNames: &reservedNames)
                 applyDates(from: asset, to: outputURL)
@@ -219,13 +244,13 @@ final class DownloadBatch {
                                     totalCount: snapshot.count,
                                     currentFileName: nil)
             } catch is CancellationError {
-                removeOwnedTemporaryFiles(temporaryURL, returnedTemporaryURL,
+                removeOwnedTemporaryFiles(temporaryURL, returnedTemporaryURL, processedURL,
                                           in: temporaryDirectory)
                 unfinished.append(contentsOf: snapshot[index...].map(Self.unfinished))
                 cancelled = true
                 break
             } catch {
-                removeOwnedTemporaryFiles(temporaryURL, returnedTemporaryURL,
+                removeOwnedTemporaryFiles(temporaryURL, returnedTemporaryURL, processedURL,
                                           in: temporaryDirectory)
                 if cancelRequested || Task.isCancelled {
                     unfinished.append(contentsOf: snapshot[index...].map(Self.unfinished))

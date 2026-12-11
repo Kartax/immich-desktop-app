@@ -158,6 +158,58 @@ known Finder appearances, including grouped folders; Finder may take time to cat
 up while its extension is unavailable. Separately downloaded files are not deleted,
 and this is not secure erasure of local caches.
 
+### Editing
+
+In the photo viewer, **Crop** draws a crop on the original, freeform or at a fixed
+aspect ratio. Like rotating, it is one of Immich's non-destructive edits: the original
+file is kept and the crop can be changed or reset later. Immich can't crop Live Photos,
+GIFs or SVGs. Needs a server with photo editing (v2.5 or later) and the key's
+`asset.edit.create` permission.
+
+**Edit With** opens the original in another app (Preview, Pixelmator, Photoshop, …)
+from a temporary folder in Pictures. Save there, come back, and choose **Save to
+Immich**: the edited file is uploaded as a new photo with the original's albums,
+favorite, shared links and caption, stacked on top of the original, which stays
+unchanged. Needs the key's `asset.upload`, `asset.copy` and `stack.create` permissions.
+
+### Share links
+
+**Share Link** (the link button in the viewer and the selection bar, an album's
+right-click menu, or an open album's header) makes a public Immich link that anyone can
+open without an account. Choose an expiry, an optional password and description, and
+whether visitors may download and see metadata; the link is copied right away.
+**Shared Links** in the sidebar lists every link with Copy, Open and Revoke. Links use
+the server's External Domain setting when set. Needs the key's `sharedLink.create`,
+`sharedLink.read` and `sharedLink.delete` permissions.
+
+### Export options
+
+The folder panel that opens for **Download** has options below the file list:
+the **original** or the **edited** version (Immich's crops and other edits applied),
+the format (keep the original, JPEG, HEIC or PNG) and quality, a size limit for the
+longest edge, **Remove location**, and file names (original name, date taken, or a
+numbered sequence with a prefix). Images are never enlarged. Videos keep their format
+and size; location can be removed from `.mov`, `.mp4` and `.m4v`. A file whose
+location can't be removed (a RAW original kept as RAW, for example) is reported as a
+failure rather than exported with its location. The last choices are remembered.
+
+### Shortcuts
+
+The app adds actions to the Shortcuts app (and Spotlight and Siri), using the app's
+saved server connection:
+
+- **Find Immich Photos** — smart search text, or the newest items, filtered by album,
+  type, favorites and date taken, up to 1000 results.
+- **Get Immich Photo Files** — downloads photos as files: original or edited, in the
+  original format or as JPEG, HEIC or PNG, optionally smaller or without location (the
+  same processing as the Download export options).
+- **Upload to Immich** — uploads files, optionally into an album; files already on the
+  server are not uploaded again.
+- **Add to Immich Album**, **Create Immich Album** and **Show in Immich Desktop**.
+
+Photos and albums can also be picked by typing in an action's field, which searches
+the server.
+
 ## Project layout
 
 | Path | Purpose |
@@ -180,8 +232,9 @@ which is unreliable for App Groups on macOS.
    permissions: `album.read`, `asset.read`, `asset.download`, `asset.view` — all four
    (`asset.view` gates the thumbnail endpoint, so grid previews need it) — plus
    `person.read` for the Persons view.
-   Optionally grant **`asset.upload`** for uploads and **`asset.delete`** for gallery
-   deletion; existing read-only keys remain valid for browsing and downloading.
+   Optionally grant **`asset.upload`** for uploads, **`asset.delete`** for gallery
+   deletion and **`asset.update`** for favoriting and archiving in the gallery;
+   existing read-only keys remain valid for browsing and downloading.
    No additional key-management permission is required. Upload requests adapt the
    required multipart fields to pre-v3 and v3 servers; checksum checks use `asset.upload`.
 
