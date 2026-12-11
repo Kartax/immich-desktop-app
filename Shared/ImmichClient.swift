@@ -60,7 +60,7 @@ struct ImmichClient {
                   configurationVersion: connection.configurationVersion)
     }
 
-    private func request(_ path: String) -> URLRequest {
+    func request(_ path: String) -> URLRequest {
         let url = URL(string: baseURL.absoluteString + "/" + path)!
         var req = URLRequest(url: url)
         req.setValue(apiKey, forHTTPHeaderField: "x-api-key")

@@ -184,6 +184,18 @@ offers to merge the two. Right-click a person to rename, merge into someone else
 hide them. Needs the key's `person.read`, `person.statistics` and `person.update`
 permissions (`person.merge` for merging).
 
+### Tags
+
+**Tags** in the gallery sidebar lists the library's Immich tags as an outline: a tag
+named `Trips/Utah` sits inside `Trips`, and opening a tag shows its photos together with
+those of the tags inside it. To tag photos, select them and pick a tag from the tag
+button in the selection bar, or choose **New Tag…** and type a name (`Parent/Child`
+creates the parent too). Inside a tag, the tag-with-slash button removes that tag from
+the selected photos. Right-click a tag for **New Tag Inside…** and **Delete Tag…**
+(which also deletes the tags inside it; the photos stay). A photo's tags show in its
+Info panel. Tagging needs the API key's `tag.read`, `tag.create`, `tag.asset` and
+`tag.delete` permissions.
+
 ## Project layout
 
 | Path | Purpose |
