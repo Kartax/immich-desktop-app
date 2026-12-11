@@ -68,6 +68,8 @@ final class GalleryViewModel {
         case deletePermanently
         case removeFromAlbum(id: String)
         case removeTag(id: String)
+        /// Sent through `session`, a PIN-unlocked sign-in; API keys cannot lock Assets.
+        case moveToLocked(session: ImmichClient)
     }
 
     private(set) var phase: Phase = .loading
@@ -176,6 +178,8 @@ final class GalleryViewModel {
                 try await client.removeAssets(ids: ids, fromAlbum: albumID)
             case .removeTag(let tagID):
                 try await client.untagAssets(ids: ids, tagID: tagID)
+            case .moveToLocked(let session):
+                try await session.updateAssets(ids: ids, visibility: "locked")
             }
         } catch {
             restoreLocally(previous)
@@ -210,6 +214,8 @@ final class GalleryViewModel {
         case (.restore, .trash), (.deletePermanently, .trash): return true
         case (.removeFromAlbum(let removed), .album(let shown)): return removed == shown
         case (.removeTag(let removed), .tag(let shown)): return removed == shown
+        case (.moveToLocked, .trash): return false
+        case (.moveToLocked, _): return true
         default: return false
         }
     }
@@ -220,7 +226,7 @@ final class GalleryViewModel {
             switch change {
             case .favorite(let value): assets[i].isFavorite = value
             case .archive(let value): assets[i].visibility = value ? "archive" : "timeline"
-            case .restore, .deletePermanently, .removeFromAlbum, .removeTag: break
+            case .restore, .deletePermanently, .removeFromAlbum, .removeTag, .moveToLocked: break
             }
         }
         regroup()

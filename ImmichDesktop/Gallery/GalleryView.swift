@@ -13,6 +13,7 @@ struct GalleryView: View {
 
     @State private var model: GalleryViewModel
     @State private var loader = ThumbnailLoader()
+    @State private var lockedSession = LockedSession()
     @State private var externalEditor = ExternalEditor()
     @State private var captionBatch = CaptionBatch()
     @State private var shareRequest: ShareRequest?
@@ -211,6 +212,8 @@ struct GalleryView: View {
             DuplicatesView(loader: loader, deletionBatch: deletionBatch)
         case (.sharedLinks, nil):
             SharedLinksView(loader: loader)
+        case (.locked, nil):
+            LockedFolderView(session: lockedSession)
         default:
             assetBrowser
                 // Fill the pane so the header stays on top while the list loads.
@@ -920,6 +923,19 @@ struct GalleryView: View {
             addToAlbumMenu
             tagMenu
             Button {
+                if let session = lockedSession.client {
+                    apply(.moveToLocked(session: session), to: selected)
+                }
+            } label: {
+                Image(systemName: "lock")
+            }
+            .buttonStyle(.plain)
+            .disabled(lockedSession.client == nil)
+            .accessibilityLabel("Move selected Assets to the Locked Folder")
+            .help(lockedSession.client == nil
+                  ? "Open and unlock the Locked Folder to move Assets into it"
+                  : "Move selected Assets to the Locked Folder")
+            Button {
                 shareRequest = ShareRequest(target: .assets(ids: selected.map(\.id)),
                                             subject: selected.count == 1 ? selected[0].originalFileName : "\(selected.count) photos")
             } label: {
@@ -1051,7 +1067,7 @@ struct GalleryView: View {
     private func apply(_ change: GalleryViewModel.AssetChange, to assets: [ImmichAsset]) {
         switch change {
         case .restore, .deletePermanently: guard canManageTrash else { return }
-        case .removeFromAlbum, .removeTag: guard !operationRunning, !actionPending else { return }
+        case .removeFromAlbum, .removeTag, .moveToLocked: guard !operationRunning, !actionPending else { return }
         case .favorite, .archive: guard canUpdateAssets else { return }
         }
         guard !assets.isEmpty else { return }

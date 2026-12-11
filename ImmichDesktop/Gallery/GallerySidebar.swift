@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The gallery sidebar's sections, in the order and with the symbols of Immich's web app.
 enum GallerySection: String, CaseIterable, Identifiable {
-    case photos, recentlyAdded, explore, people, memories, map, albums, tags, sharedLinks, favorites, archive, duplicates, trash, videos, livePhotos
+    case photos, recentlyAdded, explore, people, memories, map, albums, tags, sharedLinks, favorites, archive, locked, duplicates, trash, videos, livePhotos
 
     /// Listed under a "Media Types" heading, as in Photos.
     static let mediaTypes: [Self] = [.videos, .livePhotos]
@@ -23,6 +23,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .sharedLinks: "Shared Links"
         case .favorites: "Favorites"
         case .archive: "Archive"
+        case .locked: "Locked Folder"
         case .memories: "Memories"
         case .map: "Map"
         case .duplicates: "Duplicates"
@@ -43,6 +44,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .sharedLinks: "link"
         case .favorites: "heart"
         case .archive: "archivebox"
+        case .locked: "lock"
         case .memories: "clock.arrow.circlepath"
         case .map: "map"
         case .duplicates: "square.on.square"
@@ -61,7 +63,7 @@ enum GallerySection: String, CaseIterable, Identifiable {
         case .favorites: .favorites
         case .archive: .archive
         case .trash: .trash
-        case .explore, .people, .albums, .tags, .sharedLinks, .memories, .map, .duplicates: nil
+        case .explore, .people, .albums, .tags, .locked, .sharedLinks, .memories, .map, .duplicates: nil
         }
     }
 }
