@@ -2,8 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// The "All Photos" gallery window: a lazily-paged thumbnail grid with month
-/// sections, plus an in-window enlarged view (`AssetDetailView`) on click.
+/// Library navigation, lazy Asset grids and the in-window Asset viewer.
 struct GalleryView: View {
     let downloadBatch: DownloadBatch
     let copyBatch: CopyBatch
@@ -25,6 +24,8 @@ struct GalleryView: View {
     @State private var actionPending = false
     @State private var isVisible = false
     @State private var appliedDeletionIDs = Set<String>()
+    @State private var downloadScope: UUID?
+    @State private var deletionScope: UUID?
 
     init(downloadBatch: DownloadBatch, copyBatch: CopyBatch, deletionBatch: DeletionBatch, uploadBatch: UploadBatch,
          canStartOperation: @escaping () -> Bool) {
@@ -37,90 +38,25 @@ struct GalleryView: View {
     }
 
     var body: some View {
-        ZStack {
-            switch model.phase {
-            case .loading:
-                ProgressView("Loading Assets…")
-            case .notConfigured:
-                ContentUnavailableView {
-                    Label("Not Configured", systemImage: "gearshape")
-                } description: {
-                    Text("Configure your Immich server in Settings first.")
+        HSplitView {
+            sidebar.frame(minWidth: 140, idealWidth: 168, maxWidth: 220)
+            if model.destination == .allPhotos {
+                galleryContent.onDrop(of: [UTType.fileURL.identifier], isTargeted: nil) { providers in
+                    guard model.destination == .allPhotos, operationsIdle, !actionPending else { return false }
+                    return uploadBatch.start(providers: providers)
                 }
-            case .empty:
-                ContentUnavailableView {
-                    Label("No Assets", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text("Drop image or video files here to upload originals to your Immich library.")
-                } actions: {
-                    if model.anchor != nil {
-                        Button("Show Latest") { jump(toMonth: nil) }
-                    }
-                }
-            case .error(let message):
-                ContentUnavailableView {
-                    Label("Couldn't Load Assets", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Retry") {
-                        selectedIndex = nil
-                        Task { await loadInitialGallery() }
-                    }
-                }
-            case .loaded:
-                grid
-            }
-
-            if let index = selectedIndex {
-                AssetDetailView(
-                    model: model,
-                    loader: loader,
-                    index: index,
-                    canCopy: operationsIdle && !actionPending,
-                    canDownload: operationsIdle && !actionPending,
-                    showDelete: deletionBatch.allowDeletions,
-                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
-                    deletePermissionMissing: deletionBatch.permission == .missing,
-                    onNavigate: { selectedIndex = $0 },
-                    onCopy: { startCopy(assets: [$0]) },
-                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
-                    onDelete: { confirmDeletion(assets: [$0]) },
-                    onClose: { selectedIndex = nil }
-                )
+            } else {
+                galleryContent
             }
         }
         .frame(minWidth: 640, minHeight: 480)
-        // Keep the app-owned batch observable while the gallery is still loading
-        // or has temporarily failed to load its timeline.
-        .overlay(alignment: .topTrailing) {
-            if selectedIndex == nil {
-                galleryControls
-            }
-        }
-        .overlay(alignment: .top) {
-            if selectedIndex != nil && copyBatch.isRunning {
-                selectionBar.padding(.top, 52)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            VStack(spacing: 0) {
-                copyResultBanner
-                downloadResultBanner
-                deletionResultBanner
-                uploadResultBanner
-            }
-        }
         .task {
             isVisible = true
-            await deletionBatch.refreshCapabilities()
+            async let capabilities: Void = deletionBatch.refreshCapabilities()
             await loadInitialGallery()
+            await capabilities
         }
         .onDisappear { isVisible = false }
-        .onDrop(of: [UTType.fileURL.identifier], isTargeted: nil) { providers in
-            guard operationsIdle, !actionPending else { return false }
-            return uploadBatch.start(providers: providers)
-        }
         .background {
             GalleryCopyCommandHandler {
                 if let index = selectedIndex {
@@ -143,9 +79,8 @@ struct GalleryView: View {
         }
         .onChange(of: deletionBatch.connectionID) { _, _ in
             guard model.connectionID != deletionBatch.connectionID else { return }
-            selectedIndex = nil
+            resetVisiblePosition()
             loader = ThumbnailLoader()
-            appliedDeletionIDs = []
             Task { await loadInitialGallery() }
         }
         .onChange(of: deletionBatch.successfulAssetIDs) { _, _ in
@@ -159,10 +94,160 @@ struct GalleryView: View {
             model.setPagingSuspended(running)
         }
         .onChange(of: downloadBatch.successfulAssetIDs) { _, completedIDs in
+            guard downloadScope == model.selectionScope else { return }
             model.removeSelectedAssets(completedIDs)
         }
         .onChange(of: downloadBatch.result) { _, _ in
             restoreRetryableSelection()
+        }
+    }
+
+    private var sidebar: some View {
+        List {
+            sidebarButton(.allPhotos, icon: "photo.on.rectangle")
+            sidebarButton(.people, icon: "person.2")
+            sidebarButton(.places, icon: "mappin.and.ellipse")
+            sidebarButton(.albums, icon: "rectangle.stack")
+        }
+        .listStyle(.sidebar)
+        .accessibilityLabel("Gallery destinations")
+    }
+
+    private func sidebarButton(_ destination: GalleryViewModel.Destination, icon: String) -> some View {
+        let isSelected = model.destination.sidebarDestination == destination
+        return Button {
+            navigate(to: destination)
+        } label: {
+            Label(destination.title, systemImage: icon)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+    }
+
+    private var galleryContent: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    if let parent = model.destination.parent {
+                        Button {
+                            guard !actionPending else { return }
+                            prepareForNavigation()
+                            Task { await model.goBack() }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .accessibilityLabel("Back to \(parent.title)")
+                        .help("Back to \(parent.title)")
+                    }
+                    Text(model.destination.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    galleryControls
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 50)
+                Divider()
+                destinationContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .accessibilityHidden(selectedIndex != nil)
+
+            if let index = selectedIndex {
+                AssetDetailView(
+                    model: model,
+                    loader: loader,
+                    index: index,
+                    asset: model.assets[index],
+                    canCopy: operationsIdle && !actionPending,
+                    canDownload: operationsIdle && !actionPending,
+                    showDelete: deletionBatch.allowDeletions,
+                    canDelete: operationsIdle && deletionBatch.canDelete && !actionPending,
+                    deletePermissionMissing: deletionBatch.permission == .missing,
+                    onNavigate: { selectedIndex = $0 },
+                    onCopy: { startCopy(assets: [$0]) },
+                    onDownload: { chooseDestinationAndStart(assets: [$0]) },
+                    onDelete: { confirmDeletion(assets: [$0]) },
+                    onClose: { selectedIndex = nil }
+                )
+            }
+        }
+        .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if selectedIndex != nil && copyBatch.isRunning {
+                selectionBar.padding(.top, 52)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 0) {
+                copyResultBanner
+                downloadResultBanner
+                deletionResultBanner
+                uploadResultBanner
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var destinationContent: some View {
+        switch model.phase {
+        case .loading:
+            ProgressView(model.destination.showsAssets ? "Loading Assets…" : "Loading \(model.destination.title)…")
+        case .notConfigured:
+            ContentUnavailableView {
+                Label("Not Configured", systemImage: "gearshape")
+            } description: {
+                Text("Configure your Immich server in Settings first.")
+            }
+        case .empty:
+            ContentUnavailableView {
+                Label(model.destination.showsAssets ? "No Assets" : "No Entries", systemImage: "tray")
+            } description: {
+                if model.destination == .allPhotos {
+                    Text("Drop image or video files here to upload originals to your Immich library.")
+                } else {
+                    Text("There’s nothing to show in this view.")
+                }
+            } actions: {
+                if model.anchor != nil {
+                    Button("Show Latest") { jump(toMonth: nil) }
+                }
+            }
+        case .error(let message):
+            ContentUnavailableView {
+                Label("Couldn't Load \(model.destination.title)", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") {
+                    resetVisiblePosition()
+                    Task { await loadInitialGallery() }
+                }
+            }
+        case .loaded:
+            if model.destination.showsAssets {
+                grid
+            } else {
+                List(model.entries) { entry in
+                    Button {
+                        navigate(to: entry.destination)
+                    } label: {
+                        HStack {
+                            Text(entry.title)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listStyle(.inset)
+                .id(model.destination)
+            }
         }
     }
 
@@ -172,35 +257,16 @@ struct GalleryView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 2)],
                           spacing: 2,
                           pinnedViews: [.sectionHeaders]) {
-                    ForEach(model.sections) { section in
-                        Section {
-                            ForEach(section.assets) { asset in
-                                GalleryCell(
-                                    asset: asset,
-                                    loader: loader,
-                                    isSelected: model.isSelected(asset.id),
-                                    selectionDisabled: operationRunning || actionPending,
-                                    onToggleSelection: { withShift in
-                                        guard !operationRunning, !actionPending else { return }
-                                        model.toggleSelection(of: asset.id, withShift: withShift)
-                                    },
-                                    onOpen: {
-                                        selectedIndex = model.index(of: asset)
-                                    }
-                                )
-                                .contextMenu {
-                                    Button {
-                                        startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
-                                    } label: {
-                                        Label("Copy", systemImage: "doc.on.doc")
-                                    }
-                                    .disabled(!operationsIdle || actionPending)
-                                }
-                                .onAppear { model.loadMoreIfNeeded(after: asset) }
+                    if model.destination == .allPhotos {
+                        ForEach(model.sections) { section in
+                            Section {
+                                ForEach(section.assets, content: assetCell)
+                            } header: {
+                                sectionHeader(section.title)
                             }
-                        } header: {
-                            sectionHeader(section.title)
                         }
+                    } else {
+                        ForEach(model.assets, content: assetCell)
                     }
                 }
                 .scrollTargetLayout()
@@ -208,10 +274,47 @@ struct GalleryView: View {
                     ProgressView()
                         .controlSize(.small)
                         .padding(12)
+                } else if let error = model.moreError {
+                    VStack(spacing: 6) {
+                        Text("Couldn't Load More Assets").font(.headline)
+                        Text(error).foregroundStyle(.secondary)
+                        Button("Retry") { Task { await model.retryLoadingMore() } }
+                    }
+                    .padding(12)
                 }
             }
         }
         .scrollPosition(id: $scrollPosition)
+        .id(model.selectionScope)
+    }
+
+    private func assetCell(_ asset: ImmichAsset) -> some View {
+        GalleryCell(
+            asset: asset,
+            loader: loader,
+            isSelected: model.isSelected(asset.id),
+            selectionDisabled: operationRunning || actionPending,
+            onToggleSelection: { withShift in
+                guard !operationRunning, !actionPending else { return }
+                model.toggleSelection(of: asset.id, withShift: withShift)
+            },
+            onOpen: { selectedIndex = model.index(of: asset) }
+        )
+        .contextMenu {
+            Button {
+                startCopy(assets: model.isSelected(asset.id) ? model.selectedAssets : [asset])
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            .disabled(!operationsIdle || actionPending)
+        }
+        .onAppear {
+            let scope = model.selectionScope
+            Task {
+                guard scope == model.selectionScope else { return }
+                await model.loadMoreIfNeeded(after: asset)
+            }
+        }
     }
 
     private var galleryControls: some View {
@@ -226,7 +329,6 @@ struct GalleryView: View {
                 jumpMenu
             }
         }
-        .padding(12)
     }
 
     private var selectionBar: some View {
@@ -527,7 +629,9 @@ struct GalleryView: View {
                     Text("This result belongs to another server or API key. Reconnect to that connection to retry.")
                         .font(.caption)
                 } else if !result.retryableAssetIDs.isEmpty {
-                    Text("Failed and not-attempted Assets stay selected as their pages load. Load them all to retry this result, or dismiss it to act on a smaller selection. Retry always asks for a new confirmation.")
+                    Text(deletionScope == model.selectionScope
+                         ? "Failed and not-attempted Assets stay selected as their pages load. Retry always asks for a new confirmation."
+                         : "This result did not change your selection. To retry, open a view that contains all retryable Assets. Retry always asks for a new confirmation.")
                         .font(.caption)
                 }
                     if deletionBatch.allowDeletions,
@@ -613,15 +717,26 @@ struct GalleryView: View {
         }
     }
 
+    private func resetVisiblePosition() {
+        selectedIndex = nil
+        scrollPosition = nil
+    }
+
+    private func prepareForNavigation() {
+        resetVisiblePosition()
+        model.setPagingSuspended(operationRunning)
+    }
+
+    private func navigate(to destination: GalleryViewModel.Destination) {
+        guard destination != model.destination, !actionPending else { return }
+        prepareForNavigation()
+        Task { await model.navigate(to: destination) }
+    }
+
     private func jump(toMonth month: String?) {
         guard !operationRunning, !actionPending else { return }
-        // A timeline reset replaces the loaded ordering, so detail must close
-        // before the old index can become invalid.
-        selectedIndex = nil
-        Task {
-            await model.jump(toMonth: month)
-            restoreRetryableSelection()
-        }
+        resetVisiblePosition()
+        Task { await model.jump(toMonth: month) }
     }
 
     private func loadInitialGallery() async {
@@ -637,11 +752,13 @@ struct GalleryView: View {
     }
 
     private func restoreRetryableSelection() {
-        if downloadBatch.phase == .completed, let result = downloadBatch.result {
+        if downloadScope == model.selectionScope,
+           downloadBatch.phase == .completed, let result = downloadBatch.result {
             model.removeSelectedAssets(result.successfulAssetIDs)
             model.restoreSelection(for: result.retryableAssetIDs)
         }
-        if deletionBatch.phase == .completed,
+        if deletionScope == model.selectionScope,
+           deletionBatch.phase == .completed,
            deletionBatch.batchConnectionID == model.connectionID,
            let result = deletionBatch.result {
             model.removeSelectedAssets(result.successfulAssetIDs + result.uncertain.map(\.assetID))
@@ -676,7 +793,9 @@ struct GalleryView: View {
                 guard isVisible, operationsIdle, !actionPending,
                       connectionID == ImmichClient()?.connectionID,
                       let destination else { return }
-                _ = downloadBatch.start(assets: assets, destination: destination)
+                if downloadBatch.start(assets: assets, destination: destination) {
+                    downloadScope = model.selectionScope
+                }
             }
         }
     }
@@ -729,7 +848,9 @@ struct GalleryView: View {
                 }
                 guard operationsIdle, !actionPending else { return }
                 appliedDeletionIDs = []
-                _ = deletionBatch.start(assets: assets)
+                if deletionBatch.start(assets: assets) {
+                    deletionScope = model.selectionScope
+                }
             }
         }
     }

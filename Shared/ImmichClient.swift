@@ -80,7 +80,7 @@ struct ImmichClient {
     }
 
     func albums() async throws -> [ImmichAlbum] {
-        let (data, _) = try await URLSession.shared.data(for: request("albums"))
+        let data = try await browsingData(for: request("albums"))
         return try JSONDecoder().decode([ImmichAlbum].self, from: data)
     }
 
@@ -291,8 +291,7 @@ struct ImmichClient {
     /// Buckets are month-granularity by default; the former `size=MONTH` parameter
     /// was removed in v3 (Zod rejects unknown query parameters).
     func monthBuckets() async throws -> [ImmichTimeBucket] {
-        let (data, _) = try await URLSession.shared.data(
-            for: request("timeline/buckets"))
+        let data = try await browsingData(for: request("timeline/buckets"))
         return try JSONDecoder().decode([ImmichTimeBucket].self, from: data)
     }
 
@@ -306,6 +305,7 @@ struct ImmichClient {
             // Since v3 the search defaults to any visibility (archived, hidden, …);
             // pin it to keep the timeline showing only timeline-visible assets.
             "visibility": "timeline",
+            "withExif": true,
         ]
         if let takenBefore { body["takenBefore"] = takenBefore }
         let result = try await searchPage(body, page: page, size: size)
@@ -327,7 +327,7 @@ struct ImmichClient {
 
     /// GET /api/people — returns only visible, named persons.
     func people() async throws -> [ImmichPerson] {
-        let (data, _) = try await URLSession.shared.data(for: request("people"))
+        let data = try await browsingData(for: request("people"))
         let resp = try JSONDecoder().decode(ImmichPeopleResponse.self, from: data)
         return resp.people.filter { ($0.isHidden ?? false) == false && !($0.name ?? "").isEmpty }
     }
@@ -345,16 +345,20 @@ struct ImmichClient {
 
     /// GET /api/search/suggestions?type=country — all unique country name strings.
     func countries() async throws -> [String] {
-        let (data, _) = try await URLSession.shared.data(
-            for: request("search/suggestions?type=country"))
+        let data = try await browsingData(for: request("search/suggestions?type=country"))
         return try JSONDecoder().decode([String].self, from: data).sorted()
     }
 
     /// GET /api/search/suggestions?type=city&country={name} — unique city names for a country.
     func cities(inCountry country: String) async throws -> [String] {
-        let encoded = country.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? country
-        let (data, _) = try await URLSession.shared.data(
-            for: request("search/suggestions?type=city&country=\(encoded)"))
+        var req = request("search/suggestions")
+        var components = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "type", value: "city"),
+                                 URLQueryItem(name: "country", value: country)]
+        // The server decodes query items as form values, where '+' means space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        req.url = components.url
+        let data = try await browsingData(for: req)
         return try JSONDecoder().decode([String].self, from: data).sorted()
     }
 
@@ -370,6 +374,14 @@ struct ImmichClient {
     }
 
     // MARK: - Private helpers
+
+    private func browsingData(for request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
 
     private func searchPage(_ baseBody: [String: Any],
                             page: Int, size: Int) async throws -> AssetPage {
@@ -388,11 +400,8 @@ struct ImmichClient {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let startedAt = Date()
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let data = try await browsingData(for: req)
         let responseAt = Date()
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw URLError(.badServerResponse)
-        }
 
         let resp = try JSONDecoder().decode(ImmichSearchResponse.self, from: data)
         let completedAt = Date()

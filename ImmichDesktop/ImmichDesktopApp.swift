@@ -3,14 +3,13 @@ import AppKit
 import Observation
 
 @main
-struct ImmichDesktopApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        // The UI lives entirely in the AppKit status item (see AppDelegate); this app
-        // has no normal window. A `Settings` scene satisfies the `App` protocol without
-        // showing anything (the app is LSUIElement, so it's never surfaced).
-        Settings { EmptyView() }
+struct ImmichDesktopApp {
+    @MainActor static func main() {
+        // AppKit owns the menu and window lifecycle; SwiftUI is hosted in the windows.
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        withExtendedLifetime(delegate) { application.run() }
     }
 }
 
@@ -37,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         image?.isTemplate = true
         return image
     }()
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
 
@@ -82,8 +86,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         trackUploadCompletions()
     }
 
-    /// Keep the app alive when the settings window is closed (it's a menu bar app).
+    /// Window closure only changes foreground presence; the app and its batches stay alive.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if flag { return true }
+        if let window = galleryWindow ?? settingsWindow {
+            bringForward(window)
+        }
+        return false
+    }
+
+    // MARK: - Main menu
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        func addMenu(_ title: String) -> NSMenu {
+            let item = mainMenu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            return menu
+        }
+
+        let appMenu = addMenu("Immich Desktop")
+        appMenu.addItem(withTitle: "About Immich Desktop",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                        keyEquivalent: "").target = NSApp
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+            .target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Immich Desktop", action: #selector(quit), keyEquivalent: "q")
+            .target = self
+
+        let fileMenu = addMenu("File")
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)),
+                         keyEquivalent: "w")
+
+        // Untargeted editing commands follow AppKit's responder chain. They never
+        // route to the Gallery Asset copy button, even when the Gallery is open.
+        let editMenu = addMenu("Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector("undo:"), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector("redo:"), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)),
+                         keyEquivalent: "a")
+
+        let windowMenu = addMenu("Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)),
+                           keyEquivalent: "m")
+        NSApp.mainMenu = mainMenu
+    }
 
     // MARK: - Status item
 
@@ -324,60 +382,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return .terminateLater
     }
 
-    // MARK: - Settings window (AppKit-hosted SwiftUI)
+    // MARK: - AppKit-hosted windows
 
-    @MainActor private func showSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        if settingsWindow == nil {
-            let content = ContentView(deletionBatch: deletionBatch,
-                                      onClose: { [weak self] in self?.settingsWindow?.close() })
-                .frame(width: 500, height: 780)
-            let window = NSWindow(contentViewController: NSHostingController(rootView: content))
-            window.title = "Immich Desktop"
-            window.styleMask = [.titled, .closable]
-            window.isReleasedWhenClosed = false
-            window.center()
-            settingsWindow = window
+    private func showSettings() {
+        if let settingsWindow {
+            bringForward(settingsWindow)
+            return
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
+
+        let size = NSSize(width: 500, height: 780)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let content = ContentView(deletionBatch: deletionBatch,
+                                  onClose: { [weak window] in window?.close() })
+            .frame(width: size.width, height: size.height)
+        window.contentViewController = NSHostingController(rootView: content)
+        window.title = "Immich Desktop"
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.delegate = self
+        settingsWindow = window
+        bringForward(window)
     }
 
-    // MARK: - Gallery window (AppKit-hosted SwiftUI)
-
-    @MainActor private func showGallery() {
-        NSApp.activate(ignoringOtherApps: true)
-        if galleryWindow == nil {
-            let window = NSWindow(contentViewController:
-                NSHostingController(rootView: GalleryView(downloadBatch: downloadBatch,
-                                                         copyBatch: copyBatch,
-                                                         deletionBatch: deletionBatch,
-                                                         uploadBatch: uploadBatch,
-                                                         canStartOperation: { [weak self] in
-                                                             self?.terminationInProgress == false
-                                                         })))
-            window.title = "Immich Desktop"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 1000, height: 700))
-            window.contentMinSize = NSSize(width: 640, height: 480)
-            // The gallery owns its timeline and selection only for this window.
-            // windowWillClose drops the SwiftUI hierarchy and its thumbnail cache
-            // before the next open, while retaining the NSWindow itself so closing
-            // the last visible window cannot terminate this menu-bar app.
-            window.isReleasedWhenClosed = false
-            window.center()
-            window.delegate = self
-            galleryWindow = window
+    private func showGallery() {
+        if let galleryWindow {
+            bringForward(galleryWindow)
+            return
         }
-        galleryWindow?.makeKeyAndOrderFront(nil)
+
+        let window = NSWindow(contentViewController:
+            NSHostingController(rootView: GalleryView(downloadBatch: downloadBatch,
+                                                     copyBatch: copyBatch,
+                                                     deletionBatch: deletionBatch,
+                                                     uploadBatch: uploadBatch,
+                                                     canStartOperation: { [weak self] in
+                                                         self?.terminationInProgress == false
+                                                     })))
+        window.title = "Immich Desktop"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(NSSize(width: 1000, height: 700))
+        window.contentMinSize = NSSize(width: 640, height: 480)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.delegate = self
+        galleryWindow = window
+        bringForward(window)
+    }
+
+    private func bringForward(_ window: NSWindow) {
+        updateWindowPresence()
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        // An explicit status-item command can arrive while another app is active
+        // and hasn't yielded activation to this app.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateWindowPresence() {
+        // The references represent open windows, not visible ones: minimizing or
+        // hiding a window must not remove the app from the Dock or app switcher.
+        let policy: NSApplication.ActivationPolicy =
+            galleryWindow == nil && settingsWindow == nil ? .accessory : .regular
+        if NSApp.activationPolicy() != policy {
+            NSApp.setActivationPolicy(policy)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === galleryWindow {
-            // Drop the SwiftUI hierarchy before releasing the window. The
-            // app-owned operation batches remain alive independently of the gallery.
-            window.contentViewController = nil
+        guard let window = notification.object as? NSWindow else { return }
+        if window === galleryWindow {
             galleryWindow = nil
+        } else if window === settingsWindow {
+            settingsWindow = nil
+        } else {
+            return
         }
+        // Drop the hosted view without affecting the app-owned operation batches.
+        window.contentViewController = nil
+        // Let AppKit finish closing and recheck in case another window opens.
+        Task { updateWindowPresence() }
     }
 
     // MARK: - Version

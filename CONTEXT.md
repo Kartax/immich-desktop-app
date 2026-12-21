@@ -8,8 +8,12 @@ Immich Desktop presents a user’s remote Immich library through a macOS gallery
 A photo or video in the Immich library that can appear in the gallery and be downloaded in its original form.
 _Avoid_: Item, image
 
+**Gallery destination**:
+A place to browse the Immich library in the gallery, independent of which folders are visible in Finder. All Photos is the library timeline; People, Places, and Albums lead to **Assets** for a visible, named person, a city within a country, or an album.
+_Avoid_: Finder folder, gallery filter
+
 **Asset selection**:
-A transient set of gallery Assets created only through tile selection controls, never by opening an Asset; it survives paging and detail viewing, but clears on a gallery timeline reset or window closure. Successfully downloaded or deleted Assets leave the selection, while failed and not-attempted Assets remain eligible for review and retry.
+A transient set of gallery **Assets** created only through tile selection controls, never by opening an Asset; it survives paging and detail viewing, but clears on a **Gallery destination** change, a gallery timeline reset, or window closure. Successfully downloaded or deleted Assets leave the selection, while failed and not-attempted Assets remain eligible for review and retry.
 _Avoid_: Item selection, selected images
 
 **Asset copy**:

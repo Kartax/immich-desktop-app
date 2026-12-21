@@ -10,6 +10,7 @@ struct AssetDetailView: View {
     let model: GalleryViewModel
     let loader: ThumbnailLoader
     let index: Int
+    let asset: ImmichAsset
     let canCopy: Bool
     let canDownload: Bool
     let showDelete: Bool
@@ -26,7 +27,6 @@ struct AssetDetailView: View {
     @State private var loadFailed = false
     @FocusState private var focused: Bool
 
-    private var asset: ImmichAsset { model.assets[index] }
     private var isVideo: Bool { asset.type == "VIDEO" }
 
     var body: some View {
@@ -147,8 +147,13 @@ struct AssetDetailView: View {
         let target = index + delta
         guard model.assets.indices.contains(target) else { return }
         // Keep paging while stepping through the end of the loaded window.
-        model.loadMoreIfNeeded(after: model.assets[target])
+        let asset = model.assets[target]
+        let scope = model.selectionScope
         onNavigate(target)
+        Task {
+            guard scope == model.selectionScope else { return }
+            await model.loadMoreIfNeeded(after: asset)
+        }
     }
 
     private func load() async {
@@ -160,7 +165,9 @@ struct AssetDetailView: View {
         } else {
             // Instant (blurry) placeholder from the grid cache, then the preview.
             image = loader.cachedImage(for: asset.id)
-            if let preview = try? await loader.image(for: asset.id, size: .preview) {
+            let preview = try? await loader.image(for: asset.id, size: .preview)
+            guard !Task.isCancelled else { return }
+            if let preview {
                 image = preview
             } else if image == nil {
                 loadFailed = true
@@ -176,7 +183,9 @@ struct AssetDetailView: View {
         let resource = client.videoPlaybackResource(id: asset.id)
         let avAsset = AVURLAsset(url: resource.url,
                                  options: ["AVURLAssetHTTPHeaderFieldsKey": resource.headers])
-        if (try? await avAsset.load(.isPlayable)) == true {
+        let isPlayable = (try? await avAsset.load(.isPlayable)) == true
+        guard !Task.isCancelled else { return }
+        if isPlayable {
             player = AVPlayer(playerItem: AVPlayerItem(asset: avAsset))
         } else {
             // Streaming refused (e.g. key scope) or the served container isn't
@@ -184,8 +193,15 @@ struct AssetDetailView: View {
             // back to the original file, but only hand AVPlayer something it
             // can actually play; otherwise show the failure state instead of a
             // dead player.
-            guard let local = try? await client.downloadOriginal(id: asset.id),
-                  (try? await AVURLAsset(url: local).load(.isPlayable)) == true else {
+            let local = try? await client.downloadOriginal(id: asset.id)
+            guard !Task.isCancelled else { return }
+            guard let local else {
+                loadFailed = true
+                return
+            }
+            let playable = (try? await AVURLAsset(url: local).load(.isPlayable)) == true
+            guard !Task.isCancelled else { return }
+            guard playable else {
                 loadFailed = true
                 return
             }

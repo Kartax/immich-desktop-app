@@ -31,10 +31,11 @@ The gallery can optionally delete Assets after you enable **Allow deletions** in
 - Albums, person folders, and city folders can each be independently organized into
   **Year → Month** folders. Choose **Never**, **500 files or more**, or **Always** for
   each view in the settings; the 500-file mode is the default.
-- A built-in **Gallery window** (*View Gallery* in the menu bar): skim the whole
-  timeline newest-first, click any photo or video to view it large (videos stream
-  from the server), and jump straight to any year/month. Only what's on screen is
-  fetched, so it stays fast on huge libraries.
+- A built-in **Gallery window** (*View Gallery* in the menu bar). Browse **All Photos**,
+  named **People**, **Places** by country and city, or **Albums** in the sidebar.
+  The grids load as you scroll; click an Asset to open it. Use **Jump to** in
+  **All Photos** to go straight to a month. Switching destinations clears the
+  Asset selection; scrolling and opening an Asset do not.
 - Select one or more gallery Assets to **Download** their originals to a folder,
   or **Delete** them from the Immich library when deletion is enabled. Result banners
   disappear after five seconds, or immediately using the **×** at the top right.
@@ -42,8 +43,8 @@ The gallery can optionally delete Assets after you enable **Allow deletions** in
   right-click menu, or **⌘C**. The enlarged view also has Copy and **⌘C** for its
   displayed Asset. Copy preserves the selection and prepares original files for
   pasting into Finder folders or compatible document and mail apps.
-- Drop one or multiple image/video files onto the gallery, or drop/copy/move-paste
-  them into Finder's **All Photos** entry point to upload into your existing library.
+- Drop one or multiple image/video files onto **All Photos** in the gallery, or
+  drop/copy/move-paste them into Finder's **All Photos** to upload to your library.
   See the validation limits below before relying on Finder moves.
 
 ## Finder structure
@@ -72,10 +73,10 @@ single **Unknown Date** folder when grouping is active.
 
 ### Uploading originals
 
-Drop one or multiple standalone image/video files into the gallery or into the
-**All Photos** entry point in Finder; Finder copy/paste and move-paste use the same
-addition-only destination. Other folders, including date folders and albums, do
-not accept uploads. Folders and non-media files are rejected. Server-supported RAW
+Drop one or multiple standalone image/video files into **All Photos** in the
+gallery or in Finder; Finder copy/paste and move-paste use the same addition-only
+destination. Other gallery destinations and Finder folders do not accept uploads.
+Folders and non-media files are rejected. Server-supported RAW
 files are accepted; Live Photo pairing and separate XMP sidecars are not supported.
 
 Uploads send originals unchanged, preserving embedded metadata without resizing,
@@ -214,10 +215,11 @@ In Xcode:
    automatically after activation.
 4. Open Finder → **Immich** appears under *Locations* in the sidebar.
 
-The app runs as a **menu bar item** (no Dock icon, `LSUIElement`). The menu bar icon
-shows it's running and offers *View Gallery* (the built-in gallery window),
-*Open Settings…* (reopen the settings window) and *Quit Immich Desktop*. Finder
-remains mounted when the app quits so macOS can retain queued transfers and
+The camera **menu bar item** offers *View Gallery*, *Open Settings…*, and
+*Quit Immich Desktop*. While Gallery or Settings is open, Immich Desktop also
+appears in the Dock and **⌘Tab** and provides a native app menu. Minimizing the
+gallery keeps it there; closing the last window returns to the camera item only.
+Finder remains mounted when the app quits so macOS can retain queued transfers and
 continue them independently. Launching the app registers the domain if needed.
 Quitting with gallery uploads offers to keep uploading or stop unfinished work.
 (Stopping the app from Xcode does not run the quit path.)
