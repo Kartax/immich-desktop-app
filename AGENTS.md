@@ -4,11 +4,7 @@
 
 - `project.yml` is the source of truth; `ImmichDesktop.xcodeproj` is generated and ignored. Run `xcodegen generate` after changing `project.yml` or adding/removing Swift files.
 - The runnable scheme is `ImmichDesktop`, which embeds `FileProviderExt`; both targets compile `Shared/`. Run the app scheme, not the extension.
-- Normal unsigned compile check (there are no test targets):
-  ```sh
-  xcodebuild -project ImmichDesktop.xcodeproj -scheme ImmichDesktop \
-    -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
-  ```
+- Unsigned compile check: `./scripts/check-build.sh`. Use the wrapper so it unregisters and removes its temporary app bundle.
 - Running requires full Xcode and a signing team. If a CLI compile check reports an Xcode-license problem, prefix it with `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
 - Debug the extension with `log stream --level debug --predicate 'subsystem == "org.kartax.ImmichDesktop"'`; `log show` misses its non-persisted info-level output.
 

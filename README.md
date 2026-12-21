@@ -232,14 +232,19 @@ extension's `Info.plist`.
 To compile-check from the command line without signing:
 
 ```sh
-xcodebuild -project ImmichDesktop.xcodeproj -scheme ImmichDesktop \
-  -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
+./scripts/check-build.sh
 ```
 
 ### Clean up development app copies
 
-Repeated builds can leave duplicate ImmichDesktop icons in Launchpad / Apps.
-Preview the registered copies and disposable build artifacts first:
+`check-build.sh` and `release.sh` build in a temporary directory, then unregister
+and remove their app bundles. The release script keeps the notarized DMG and
+`build/ImmichDesktop.xcarchive.zip` (including debug symbols), not a loose `.app`.
+Neither script changes the installed app.
+
+Building or running directly in Xcode can still register a development copy.
+Reuse the same checkout and DerivedData location to avoid creating more copies.
+To remove old copies, preview the registrations and build artifacts first:
 
 ```sh
 ./scripts/clean-dev-apps.sh

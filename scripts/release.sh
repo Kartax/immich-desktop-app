@@ -93,12 +93,7 @@ if [[ -n "$VERSION" ]]; then
 fi
 
 BUILD_DIR="build"
-ARCHIVE="$BUILD_DIR/$APP_NAME.xcarchive"
-EXPORT_DIR="$BUILD_DIR/export"
-APP="$EXPORT_DIR/$APP_NAME.app"
 DMG="$BUILD_DIR/$APP_NAME.dmg"
-DMG_STAGE="$BUILD_DIR/dmg-stage"
-DMG_ASSETS="$BUILD_DIR/dmg"   # generated background + volume icon
 
 # create-dmg styles the install window (window size, background, icon layout,
 # Applications drop link). Required tool, like xcodegen/gh.
@@ -113,7 +108,14 @@ if command -v xcodegen >/dev/null 2>&1; then
   xcodegen generate
 fi
 
-rm -rf "$ARCHIVE" "$EXPORT_DIR" "$DMG" "$DMG_STAGE" "$DMG_ASSETS"
+source scripts/build-workspace.sh
+begin_build_workspace
+ARCHIVE="$BUILD_WORKSPACE/$APP_NAME.xcarchive"
+EXPORT_DIR="$BUILD_WORKSPACE/export"
+APP="$EXPORT_DIR/$APP_NAME.app"
+STAGED_DMG="$BUILD_WORKSPACE/$APP_NAME.dmg"
+DMG_STAGE="$BUILD_WORKSPACE/dmg-stage"
+DMG_ASSETS="$BUILD_WORKSPACE/dmg"
 
 # --- 1. archive (Release, Developer ID, Hardened Runtime) ------------------
 echo "==> Archiving"
@@ -121,6 +123,7 @@ echo "==> Archiving"
 # provisioning profiles required by the App Group entitlement (sandbox).
 xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
   -configuration Release -destination 'generic/platform=macOS' \
+  -derivedDataPath "$BUILD_WORKSPACE/DerivedData" \
   -archivePath "$ARCHIVE" -allowProvisioningUpdates \
   ${VERSION_OVERRIDES[@]+"${VERSION_OVERRIDES[@]}"} archive
 
@@ -173,19 +176,28 @@ create-dmg \
   --icon "$APP_NAME.app" 165 205 \
   --hide-extension "$APP_NAME.app" \
   --app-drop-link 495 205 \
-  "$DMG" "$DMG_STAGE"
+  "$STAGED_DMG" "$DMG_STAGE"
 
 # --- 4. notarize + staple --------------------------------------------------
 echo "==> Submitting for notarization (this can take a few minutes)"
-xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun notarytool submit "$STAGED_DMG" --keychain-profile "$NOTARY_PROFILE" --wait
 
 echo "==> Stapling ticket"
-xcrun stapler staple "$DMG"
+xcrun stapler staple "$STAGED_DMG"
 
-# --- 5. verify -------------------------------------------------------------
+# --- 5. verify and retain the release artifacts ------------------------------
 echo "==> Verifying"
-xcrun stapler validate "$DMG"
-spctl -a -t open --context context:primary-signature -vvv "$DMG" || true
+xcrun stapler validate "$STAGED_DMG"
+spctl -a -t open --context context:primary-signature -vvv "$STAGED_DMG" || true
+
+# Keep the signed app and dSYMs recoverable without leaving a loose archive
+# whose embedded .app can be indexed by Spotlight.
+ditto -c -k --keepParent "$ARCHIVE" "$ARCHIVE.zip"
+mkdir -p "$BUILD_DIR"
+mv -f "$ARCHIVE.zip" "$BUILD_DIR/$APP_NAME.xcarchive.zip"
+mv -f "$STAGED_DMG" "$DMG"
+cleanup_build_workspace
+trap - EXIT HUP INT TERM
 
 # --- 6. publish (optional) -------------------------------------------------
 if [[ -n "$VERSION" ]]; then
